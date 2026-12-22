@@ -38,7 +38,11 @@ const DEFAULT_SETTINGS = {
     autodl: true,
     autoreact: true,
     autobgm: false,
+    menuStyle: 1, // 1..100
+    menuSize: "default", // "small" | "default" | "big"
 };
+
+const AUTO_REACT_EMOJIS = ["😂", "😀", "😅", "😃", "🌹", "🌷", "💮", "🌸", "❤️", "💯", "💥"];
 
 function loadSettings() {
     try {
@@ -60,6 +64,53 @@ let settings = loadSettings();
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
+let ledTimer = null;
+
+// ===================== LED EDGE LIGHTING BANNER LOGS =====================
+const LED_PALETTE = [
+    "\x1b[38;5;196m", // Red
+    "\x1b[38;5;208m", // Orange
+    "\x1b[38;5;226m", // Yellow
+    "\x1b[38;5;46m",  // Neon Green
+    "\x1b[38;5;51m",  // Cyan
+    "\x1b[38;5;21m",  // Blue
+    "\x1b[38;5;129m", // Purple
+    "\x1b[38;5;201m", // Magenta
+];
+const RESET = "\x1b[0m";
+const BOLD = "\x1b[1m";
+
+function printLedBanner(frame = 0) {
+    const c1 = LED_PALETTE[frame % LED_PALETTE.length];
+    const c2 = LED_PALETTE[(frame + 2) % LED_PALETTE.length];
+    const c3 = LED_PALETTE[(frame + 4) % LED_PALETTE.length];
+    const bar = "═".repeat(52);
+    const lines = [
+        `${c1}${BOLD}╔${bar}╗${RESET}`,
+        `${c2}${BOLD}║  ${c3}██████╗  █████╗ ██╗  ██╗██╗   ██╗██╗      █████╗ ██╗${c2}  ║${RESET}`,
+        `${c2}${BOLD}║  ${c3}██╔══██╗██╔══██╗██║  ██║██║   ██║██║     ██╔══██╗██║${c2}  ║${RESET}`,
+        `${c3}${BOLD}║  ${c1}██████╔╝███████║███████║██║   ██║██║     ███████║██║${c3}  ║${RESET}`,
+        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██╔══██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
+        `${c1}${BOLD}║  ${c2}██║  ██║██║  ██║██║  ██║╚██████╔╝███████╗██║  ██║██║${c1}  ║${RESET}`,
+        `${c1}${BOLD}║  ${c2}╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝${c1}  ║${RESET}`,
+        `${c2}${BOLD}║   OWNER: ${CONFIG.OWNER_NAME.padEnd(16)} STATUS: ${isConnected ? "ONLINE" : "BOOTING"}   ║${RESET}`,
+        `${c3}${BOLD}╚${bar}╝${RESET}`,
+    ];
+    if (process.stdout.isTTY) {
+        process.stdout.write("\x1b[2J\x1b[H" + lines.join("\n") + "\n");
+    } else {
+        console.log("\n" + lines.join("\n") + "\n");
+    }
+}
+
+function startLedAnimation() {
+    if (ledTimer) return;
+    let frame = 0;
+    printLedBanner(frame++);
+    ledTimer = setInterval(() => {
+        printLedBanner(frame++);
+    }, 900);
+}
 
 // ===================== KOYEB HEALTH SERVER =====================
 function startHealthServer() {
@@ -70,8 +121,12 @@ function startHealthServer() {
             res.end(
                 JSON.stringify({
                     status: "ok",
+                    healthy: true,
                     bot: CONFIG.BOT_NAME,
+                    owner: CONFIG.OWNER_NAME,
                     connected: isConnected,
+                    menuStyle: settings.menuStyle,
+                    menuSize: settings.menuSize,
                     uptimeSec: Math.floor((Date.now() - startTime) / 1000),
                 })
             );
@@ -207,49 +262,84 @@ async function hydrateSessionFromEnv() {
     }
 }
 
-// ===================== MENUS & SETTINGS TEXT =====================
-function buildMenu1() {
-    const p = CONFIG.PREFIX;
-    return [
-        `⚡ *${CONFIG.BOT_NAME}* · *${CONFIG.OWNER_NAME}*`,
-        `Mode: ${settings.mode.toUpperCase()} | Up: ${formatUptime(Date.now() - startTime)}`,
-        `──────────────────────`,
-        `• ${p}menu · ${p}menu2 · ${p}settings`,
-        `• ${p}ping · ${p}ping2 · ${p}mode <pub/priv>`,
-        `• ${p}autostatusview · ${p}alwaysonline`,
-        `• ${p}autodl · ${p}autoreact · ${p}autobgm`,
-        `• ${p}play · ${p}song · ${p}mp3 · ${p}image`,
-        `• ${p}pair <number>`,
-        `• Status reply: send / sent / give`,
-    ].join("\n");
-}
+// ===================== 100 UNIQUE MENU STYLES =====================
+const MENU_THEMES = [
+    ["⚡", "╔", "═", "╗", "║", "╚", "╝", "CYBER"],
+    ["🔥", "┏", "━", "┓", "┃", "┗", "┛", "BLAZE"],
+    ["👑", "╭", "─", "╮", "│", "╰", "╯", "ROYAL"],
+    ["🌹", "◈", "┄", "◈", "┆", "◈", "◈", "ROSE"],
+    ["💎", "❖", "═", "❖", "║", "❖", "❖", "DIAMOND"],
+    ["🛸", "┌", "─", "┐", "│", "└", "┘", "ORBIT"],
+    ["🌸", "✿", "┈", "✿", "⋮", "✿", "✿", "SAKURA"],
+    ["💯", "▰", "▬", "▰", "▮", "▰", "▰", "ULTRA"],
+    ["💥", "✦", "═", "✦", "┃", "✦", "✦", "NOVA"],
+    ["🤖", "╠", "═", "╣", "║", "╚", "╝", "MATRIX"],
+];
 
-function buildMenu2() {
-    const p = CONFIG.PREFIX;
-    return [
-        `✦ *${CONFIG.BOT_NAME} NEXUS* ✦`,
-        `Owner : ${CONFIG.OWNER_NAME}  |  Prefix : \`${p}\``,
-        ``,
-        `[CORE]  ${p}menu  ${p}menu2  ${p}settings  ${p}mode`,
-        `[STATS] ${p}ping  ${p}ping2`,
-        `[AUTO]  ${p}autostatusview  ${p}alwaysonline  ${p}autodl  ${p}autoreact  ${p}autobgm`,
-        `[MEDIA] ${p}play  ${p}song  ${p}mp3  ${p}image  ${p}pair`,
-        `[STORY] Reply video/image status -> send / sent / give`,
-    ].join("\n");
-}
-
-function buildMenuContextInfo(title, body) {
+function getMenuTheme(styleNum) {
+    const idx = ((Number(styleNum) || 1) - 1 + 100) % 100;
+    const base = MENU_THEMES[idx % MENU_THEMES.length];
+    const badges = ["PRO", "MAX", "X", "NEO", "CORE", "LITE", "VORTEX", "PULSE", "ZEN", "APEX"];
+    const tag = badges[Math.floor(idx / 10) % badges.length];
     return {
-        externalAdReply: {
-            title,
-            body,
-            mediaType: 1,
-            renderLargerThumbnail: false,
-            showAdAttribution: false,
-            thumbnailUrl: CONFIG.MENU_IMAGE,
-            sourceUrl: CONFIG.MENU_IMAGE,
-        },
+        id: idx + 1,
+        icon: base[0],
+        tl: base[1],
+        h: base[2],
+        tr: base[3],
+        v: base[4],
+        bl: base[5],
+        br: base[6],
+        name: `${base[7]}-${tag} #${idx + 1}`,
     };
+}
+
+function buildMenuByStyle(styleNum, sizeOverride = null) {
+    const p = CONFIG.PREFIX;
+    const size = sizeOverride || settings.menuSize || "default";
+    const t = getMenuTheme(styleNum);
+    const up = formatUptime(Date.now() - startTime);
+
+    const cmds = [
+        `${p}menu`, `${p}menu2`, `${p}menustyle <1-100>`, `${p}menusize <small|default|big>`,
+        `${p}settings`, `${p}ping`, `${p}ping2`, `${p}mode <public|private>`,
+        `${p}autostatusview`, `${p}alwaysonline`, `${p}autodl`, `${p}autoreact`, `${p}autobgm`,
+        `${p}play <query>`, `${p}song <query>`, `${p}mp3`, `${p}image <prompt>`, `${p}pair <num>`,
+    ];
+
+    if (size === "small") {
+        return `${t.icon} *${CONFIG.BOT_NAME}* [${t.name}] · ${cmds.slice(0, 10).join(" · ")} · Reply status: send/sent/give`;
+    }
+
+    const line = t.h.repeat(24);
+    const header = [
+        `${t.tl}${line}${t.tr}`,
+        `${t.v} ${t.icon} *${CONFIG.BOT_NAME}* — *${t.name}*`,
+        `${t.v} 👑 Owner: ${CONFIG.OWNER_NAME} | Mode: ${settings.mode.toUpperCase()}`,
+        `${t.v} ⏱️ Up: ${up} | Prefix: \`${p}\``,
+        `${t.bl}${line}${t.br}`,
+    ];
+
+    if (size === "big") {
+        const detailed = cmds.map((c, i) => `${t.v} ${String(i + 1).padStart(2, "0")}. ${c}`);
+        return [
+            ...header,
+            `${t.tl}${line}${t.tr}`,
+            ...detailed,
+            `${t.v} 🎬 Status Reply: send / sent / give (Video + MP3, no caption)`,
+            `${t.bl}${line}${t.br}`,
+        ].join("\n");
+    }
+
+    // default
+    return [
+        ...header,
+        `${t.v} • ${cmds.slice(0, 6).join(" • ")}`,
+        `${t.v} • ${cmds.slice(6, 12).join(" • ")}`,
+        `${t.v} • ${cmds.slice(12).join(" • ")}`,
+        `${t.v} 🎬 Status: send / sent / give`,
+        `${t.bl}${line}${t.br}`,
+    ].join("\n");
 }
 
 function buildSettingsText() {
@@ -258,6 +348,8 @@ function buildSettingsText() {
         `⚙️ *${CONFIG.BOT_NAME} SETTINGS*`,
         `━━━━━━━━━━━━━━━━━━━━`,
         `• *Mode:* ${settings.mode.toUpperCase()}`,
+        `• *Menu Style:* #${settings.menuStyle} / 100`,
+        `• *Menu Size:* ${settings.menuSize.toUpperCase()}`,
         `• *AutoStatusView:* ${flag(settings.autostatusview)}`,
         `• *AlwaysOnline:* ${flag(settings.alwaysonline)}`,
         `• *AutoDL (Chat Only):* ${flag(settings.autodl)}`,
@@ -336,6 +428,7 @@ async function startBot() {
     sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
         if (connection === "open") {
             isConnected = true;
+            printLedBanner(Date.now() % 8);
             console.log(`[${CONFIG.BOT_NAME}] Connected successfully!`);
             if (settings.alwaysonline) {
                 try { await sock.sendPresenceUpdate("available"); } catch {}
@@ -349,6 +442,7 @@ async function startBot() {
                         `🚀 *${CONFIG.BOT_NAME} IS ONLINE*`,
                         `👑 Owner: ${CONFIG.OWNER_NAME}`,
                         `🔹 Prefix: ${CONFIG.PREFIX}`,
+                        `🎨 Menu Style: #${settings.menuStyle}/100 (${settings.menuSize})`,
                         `⚙️ Mode: ${settings.mode.toUpperCase()}`,
                         `Type *${CONFIG.PREFIX}menu* to start.`,
                     ].join("\n");
@@ -404,8 +498,7 @@ async function startBot() {
 
         // 2) Auto React (skip status)
         if (!isStatus && settings.autoreact && !msg.key.fromMe) {
-            const emojis = ["⚡", "🔥", "✨", "🤖", "👍"];
-            const pick = emojis[Math.floor(Math.random() * emojis.length)];
+            const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
             sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
         }
 
@@ -498,18 +591,57 @@ async function startBot() {
 
         switch (cmd) {
             case "menu": {
-                await sock.sendMessage(remoteJid, {
-                    text: buildMenu1(),
-                    contextInfo: buildMenuContextInfo(CONFIG.BOT_NAME, `Owner: ${CONFIG.OWNER_NAME}`),
-                }, { quoted: msg });
+                const text = buildMenuByStyle(settings.menuStyle);
+                if (settings.menuSize === "small") {
+                    await reply(text);
+                } else {
+                    try {
+                        await sock.sendMessage(remoteJid, { image: { url: CONFIG.MENU_IMAGE }, caption: text }, { quoted: msg });
+                    } catch {
+                        await reply(text);
+                    }
+                }
                 break;
             }
 
             case "menu2": {
-                await sock.sendMessage(remoteJid, {
-                    text: buildMenu2(),
-                    contextInfo: buildMenuContextInfo(`${CONFIG.BOT_NAME} V2`, `Prefix: ${CONFIG.PREFIX}`),
-                }, { quoted: msg });
+                const style2 = ((settings.menuStyle % 100) + 1);
+                const text = buildMenuByStyle(style2, "big");
+                try {
+                    await sock.sendMessage(remoteJid, { image: { url: CONFIG.MENU_IMAGE }, caption: text }, { quoted: msg });
+                } catch {
+                    await reply(text);
+                }
+                break;
+            }
+
+            case "menustyle": {
+                const arg = (args[0] || "").toLowerCase();
+                if (!arg) {
+                    return reply(`Current: #${settings.menuStyle}/100. Usage: ${CONFIG.PREFIX}menustyle <1-100|random>`);
+                }
+                if (arg === "random") {
+                    settings.menuStyle = Math.floor(Math.random() * 100) + 1;
+                } else {
+                    const num = Number(arg);
+                    if (!Number.isInteger(num) || num < 1 || num > 100) {
+                        return reply(`Choose between 1 and 100 (or random).`);
+                    }
+                    settings.menuStyle = num;
+                }
+                saveSettings(settings);
+                await reply(`✅ Menu style set to *#${settings.menuStyle}* (${getMenuTheme(settings.menuStyle).name})`);
+                break;
+            }
+
+            case "menusize": {
+                const sz = (args[0] || "").toLowerCase();
+                if (!["small", "default", "big"].includes(sz)) {
+                    return reply(`Usage: ${CONFIG.PREFIX}menusize small | default | big`);
+                }
+                settings.menuSize = sz;
+                saveSettings(settings);
+                await reply(`✅ Menu size set to *${sz.toUpperCase()}*`);
                 break;
             }
 
@@ -563,6 +695,7 @@ async function startBot() {
                     `• Uptime: ${formatUptime(Date.now() - startTime)}\n` +
                     `• RAM: ${mem} MB\n` +
                     `• Mode: ${settings.mode.toUpperCase()}\n` +
+                    `• Menu: #${settings.menuStyle} (${settings.menuSize})\n` +
                     `• Prefix: ${CONFIG.PREFIX}`
                 );
                 break;
@@ -664,6 +797,7 @@ async function startBot() {
 }
 
 startHealthServer();
+startLedAnimation();
 startBot().catch((err) => {
     console.error("Fatal error:", err);
     process.exit(1);
