@@ -69,6 +69,7 @@ let reconnectAttempts = 0;
 let reconnectTimer = null;
 let keepAliveTimer = null;
 let activeSock = null;
+const viewedStatusIds = new Set();
 
 // ===================== LED EDGE LIGHTING BANNER LOGS =====================
 const LED_PALETTE = [
@@ -207,6 +208,36 @@ function convertVideoToMp3(inputBuffer) {
             }
         });
     });
+}
+
+async function markStatusViewed(sock, msg) {
+    const key = msg?.key;
+    if (!key?.id) return;
+    if (viewedStatusIds.has(key.id)) return;
+
+    const participant = normalizeJid(key.participant || msg.participant || "");
+    const statusKey = {
+        remoteJid: "status@broadcast",
+        id: key.id,
+        fromMe: Boolean(key.fromMe),
+        ...(participant ? { participant } : {}),
+    };
+
+    try {
+        await sock.readMessages([statusKey]);
+    } catch {}
+
+    if (typeof sock.sendReadReceipt === "function" && participant) {
+        try {
+            await sock.sendReadReceipt("status@broadcast", participant, [key.id]);
+        } catch {}
+    }
+
+    viewedStatusIds.add(key.id);
+    if (viewedStatusIds.size > 5000) {
+        const first = viewedStatusIds.values().next().value;
+        viewedStatusIds.delete(first);
+    }
 }
 
 // ===================== SESSION LOADER (ENV-BACKED) =====================
@@ -518,324 +549,328 @@ async function startBot() {
         });
 
         sock.ev.on("messages.upsert", async ({ messages, type }) => {
-            if (type !== "notify") return;
-            const msg = messages?.[0];
-            if (!msg?.message) return;
+            if (!Array.isArray(messages) || messages.length === 0) return;
 
-            const remoteJid = msg.key.remoteJid || "";
-            const isStatus = remoteJid === "status@broadcast";
-            const senderJid = normalizeJid(msg.key.fromMe ? sock.user?.id : (msg.key.participant || remoteJid));
-            const body = extractText(msg);
+            for (const msg of messages) {
+                if (!msg?.message) continue;
 
-            // 1) Auto Status View
-            if (isStatus && settings.autostatusview) {
-                try {
-                    await sock.readMessages([msg.key]);
-                } catch {}
-                return;
-            }
+                const remoteJid = msg.key.remoteJid || "";
+                const isStatus = remoteJid === "status@broadcast";
 
-            // Always-online presence tick
-            if (settings.alwaysonline) {
-                sock.sendPresenceUpdate("available").catch(() => {});
-            }
-
-            // 2) Auto React (skip status)
-            if (!isStatus && settings.autoreact && !msg.key.fromMe) {
-                const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
-                sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
-            }
-
-            // 3) Status Reply Media Sender ("send", "sent", "give" -> Video/Image + MP3, NO caption)
-            const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-            const isReplyToStatus =
-                !isStatus &&
-                Boolean(quotedStatus) &&
-                (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" ||
-                    Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
-
-            if (isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
-                try {
-                    if (quotedStatus.videoMessage) {
-                        const stream = await downloadContentFromMessage(quotedStatus.videoMessage, "video");
-                        const chunks = [];
-                        for await (const chunk of stream) chunks.push(chunk);
-                        const videoBuf = Buffer.concat(chunks);
-
-                        await sock.sendMessage(remoteJid, { video: videoBuf }, { quoted: msg });
-
-                        const mp3Buf = await convertVideoToMp3(videoBuf);
-                        if (mp3Buf) {
-                            await sock.sendMessage(remoteJid, {
-                                audio: mp3Buf,
-                                mimetype: "audio/mpeg",
-                                ptt: false,
-                            }, { quoted: msg });
-                        }
-                    } else if (quotedStatus.imageMessage) {
-                        const stream = await downloadContentFromMessage(quotedStatus.imageMessage, "image");
-                        const chunks = [];
-                        for await (const chunk of stream) chunks.push(chunk);
-                        const imgBuf = Buffer.concat(chunks);
-
-                        await sock.sendMessage(remoteJid, { image: imgBuf }, { quoted: msg });
+                // 1) Auto Status View (handle both notify & append batches)
+                if (isStatus) {
+                    if (settings.autostatusview) {
+                        await markStatusViewed(sock, msg);
                     }
-                } catch (err) {
-                    await sock.sendMessage(remoteJid, {
-                        text: `❌ Status media send failed: ${err?.message || "error"}`,
-                    }, { quoted: msg }).catch(() => {});
+                    continue;
                 }
-                return;
-            }
 
-            // 4) Auto BGM (when enabled in chat)
-            if (!isStatus && settings.autobgm && !body.startsWith(CONFIG.PREFIX) && !msg.key.fromMe) {
-                if (Math.random() < 0.15) {
-                    await sock.sendMessage(remoteJid, { text: `🎵 *${CONFIG.BOT_NAME}* AutoBGM active!` }).catch(() => {});
+                if (type !== "notify") continue;
+
+                const senderJid = normalizeJid(msg.key.fromMe ? sock.user?.id : (msg.key.participant || remoteJid));
+                const body = extractText(msg);
+
+                // Always-online presence tick
+                if (settings.alwaysonline) {
+                    sock.sendPresenceUpdate("available").catch(() => {});
                 }
-            }
 
-            // 5) AutoDL (ONLY in normal chats, NEVER on status@broadcast)
-            if (!isStatus && settings.autodl && !body.startsWith(CONFIG.PREFIX)) {
-                const url = extractFirstUrl(body);
-                if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
+                // 2) Auto React (skip status)
+                if (settings.autoreact && !msg.key.fromMe) {
+                    const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
+                    sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
+                }
+
+                // 3) Status Reply Media Sender ("send", "sent", "give" -> Video/Image + MP3, NO caption)
+                const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+                const isReplyToStatus =
+                    Boolean(quotedStatus) &&
+                    (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" ||
+                        Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
+
+                if (isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
                     try {
-                        const media = await fetchMediaFromUrl(url);
-                        if (media?.buffer) {
-                            await sock.sendMessage(remoteJid, {
-                                video: media.buffer,
-                                caption: `📥 *${CONFIG.BOT_NAME}* AutoDL`,
-                            }, { quoted: msg });
+                        if (quotedStatus.videoMessage) {
+                            const stream = await downloadContentFromMessage(quotedStatus.videoMessage, "video");
+                            const chunks = [];
+                            for await (const chunk of stream) chunks.push(chunk);
+                            const videoBuf = Buffer.concat(chunks);
 
-                            const mp3Buf = await convertVideoToMp3(media.buffer);
+                            await sock.sendMessage(remoteJid, { video: videoBuf }, { quoted: msg });
+
+                            const mp3Buf = await convertVideoToMp3(videoBuf);
                             if (mp3Buf) {
                                 await sock.sendMessage(remoteJid, {
                                     audio: mp3Buf,
                                     mimetype: "audio/mpeg",
+                                    ptt: false,
                                 }, { quoted: msg });
                             }
+                        } else if (quotedStatus.imageMessage) {
+                            const stream = await downloadContentFromMessage(quotedStatus.imageMessage, "image");
+                            const chunks = [];
+                            for await (const chunk of stream) chunks.push(chunk);
+                            const imgBuf = Buffer.concat(chunks);
+
+                            await sock.sendMessage(remoteJid, { image: imgBuf }, { quoted: msg });
                         }
-                    } catch {}
+                    } catch (err) {
+                        await sock.sendMessage(remoteJid, {
+                            text: `❌ Status media send failed: ${err?.message || "error"}`,
+                        }, { quoted: msg }).catch(() => {});
+                    }
+                    continue;
                 }
-            }
 
-            // 6) Prefix Commands
-            if (!body.startsWith(CONFIG.PREFIX)) return;
+                // 4) Auto BGM (when enabled in chat)
+                if (settings.autobgm && !body.startsWith(CONFIG.PREFIX) && !msg.key.fromMe) {
+                    if (Math.random() < 0.15) {
+                        await sock.sendMessage(remoteJid, { text: `🎵 *${CONFIG.BOT_NAME}* AutoBGM active!` }).catch(() => {});
+                    }
+                }
 
-            const botJid = normalizeJid(sock.user?.id || "");
-            const isOwner = msg.key.fromMe || senderJid === botJid;
-            if (settings.mode === "private" && !isOwner) return;
+                // 5) AutoDL (ONLY in normal chats, NEVER on status@broadcast)
+                if (settings.autodl && !body.startsWith(CONFIG.PREFIX)) {
+                    const url = extractFirstUrl(body);
+                    if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
+                        try {
+                            const media = await fetchMediaFromUrl(url);
+                            if (media?.buffer) {
+                                await sock.sendMessage(remoteJid, {
+                                    video: media.buffer,
+                                    caption: `📥 *${CONFIG.BOT_NAME}* AutoDL`,
+                                }, { quoted: msg });
 
-            const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
-            const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
-            const cmd = (cmdRaw || "").toLowerCase();
-            const query = args.join(" ").trim();
+                                const mp3Buf = await convertVideoToMp3(media.buffer);
+                                if (mp3Buf) {
+                                    await sock.sendMessage(remoteJid, {
+                                        audio: mp3Buf,
+                                        mimetype: "audio/mpeg",
+                                    }, { quoted: msg });
+                                }
+                            }
+                        } catch {}
+                    }
+                }
 
-            const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+                // 6) Prefix Commands
+                if (!body.startsWith(CONFIG.PREFIX)) continue;
 
-            switch (cmd) {
-                case "menu": {
-                    const text = buildMenuByStyle(settings.menuStyle);
-                    if (settings.menuSize === "small") {
-                        await reply(text);
-                    } else {
+                const botJid = normalizeJid(sock.user?.id || "");
+                const isOwner = msg.key.fromMe || senderJid === botJid;
+                if (settings.mode === "private" && !isOwner) return;
+
+                const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
+                const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
+                const cmd = (cmdRaw || "").toLowerCase();
+                const query = args.join(" ").trim();
+
+                const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+
+                switch (cmd) {
+                    case "menu": {
+                        const text = buildMenuByStyle(settings.menuStyle);
+                        if (settings.menuSize === "small") {
+                            await reply(text);
+                        } else {
+                            try {
+                                await sock.sendMessage(remoteJid, { image: { url: CONFIG.MENU_IMAGE }, caption: text }, { quoted: msg });
+                            } catch {
+                                await reply(text);
+                            }
+                        }
+                        break;
+                    }
+
+                    case "menu2": {
+                        const style2 = ((settings.menuStyle % 100) + 1);
+                        const text = buildMenuByStyle(style2, "big");
                         try {
                             await sock.sendMessage(remoteJid, { image: { url: CONFIG.MENU_IMAGE }, caption: text }, { quoted: msg });
                         } catch {
                             await reply(text);
                         }
+                        break;
                     }
-                    break;
-                }
 
-                case "menu2": {
-                    const style2 = ((settings.menuStyle % 100) + 1);
-                    const text = buildMenuByStyle(style2, "big");
-                    try {
-                        await sock.sendMessage(remoteJid, { image: { url: CONFIG.MENU_IMAGE }, caption: text }, { quoted: msg });
-                    } catch {
-                        await reply(text);
-                    }
-                    break;
-                }
-
-                case "menustyle": {
-                    const arg = (args[0] || "").toLowerCase();
-                    if (!arg) {
-                        return reply(`Current: #${settings.menuStyle}/100. Usage: ${CONFIG.PREFIX}menustyle <1-100|random>`);
-                    }
-                    if (arg === "random") {
-                        settings.menuStyle = Math.floor(Math.random() * 100) + 1;
-                    } else {
-                        const num = Number(arg);
-                        if (!Number.isInteger(num) || num < 1 || num > 100) {
-                            return reply(`Choose between 1 and 100 (or random).`);
+                    case "menustyle": {
+                        const arg = (args[0] || "").toLowerCase();
+                        if (!arg) {
+                            return reply(`Current: #${settings.menuStyle}/100. Usage: ${CONFIG.PREFIX}menustyle <1-100|random>`);
                         }
-                        settings.menuStyle = num;
-                    }
-                    saveSettings(settings);
-                    await reply(`✅ Menu style set to *#${settings.menuStyle}* (${getMenuTheme(settings.menuStyle).name})`);
-                    break;
-                }
-
-                case "menusize": {
-                    const sz = (args[0] || "").toLowerCase();
-                    if (!["small", "default", "big"].includes(sz)) {
-                        return reply(`Usage: ${CONFIG.PREFIX}menusize small | default | big`);
-                    }
-                    settings.menuSize = sz;
-                    saveSettings(settings);
-                    await reply(`✅ Menu size set to *${sz.toUpperCase()}*`);
-                    break;
-                }
-
-                case "mp3": {
-                    const quotedVideo =
-                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage ||
-                        msg.message?.videoMessage;
-                    if (!quotedVideo) {
-                        return reply(`Reply to a video with ${CONFIG.PREFIX}mp3`);
-                    }
-                    try {
-                        const stream = await downloadContentFromMessage(quotedVideo, "video");
-                        const chunks = [];
-                        for await (const chunk of stream) chunks.push(chunk);
-                        const videoBuf = Buffer.concat(chunks);
-                        const mp3Buf = await convertVideoToMp3(videoBuf);
-                        if (!mp3Buf) {
-                            return reply("❌ MP3 conversion failed (check ffmpeg).");
-                        }
-                        await sock.sendMessage(remoteJid, {
-                            audio: mp3Buf,
-                            mimetype: "audio/mpeg",
-                            ptt: false,
-                        }, { quoted: msg });
-                    } catch (err) {
-                        await reply(`❌ MP3 error: ${err?.message || "error"}`);
-                    }
-                    break;
-                }
-
-                case "settings": {
-                    await reply(buildSettingsText());
-                    break;
-                }
-
-                case "ping": {
-                    const t0 = Date.now();
-                    const sent = await reply("🏓 Pinging...");
-                    const lat = Date.now() - t0;
-                    await sock.sendMessage(remoteJid, {
-                        text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
-                        edit: sent?.key,
-                    }).catch(() => reply(`⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`));
-                    break;
-                }
-
-                case "ping2": {
-                    const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
-                    await reply(
-                        `🛰️ *${CONFIG.BOT_NAME} DIAGNOSTICS*\n` +
-                        `• Uptime: ${formatUptime(Date.now() - startTime)}\n` +
-                        `• RAM: ${mem} MB\n` +
-                        `• Mode: ${settings.mode.toUpperCase()}\n` +
-                        `• Menu: #${settings.menuStyle} (${settings.menuSize})\n` +
-                        `• Prefix: ${CONFIG.PREFIX}`
-                    );
-                    break;
-                }
-
-                case "mode": {
-                    const nextMode = (args[0] || "").toLowerCase();
-                    if (!["public", "private"].includes(nextMode)) {
-                        return reply(`Usage: ${CONFIG.PREFIX}mode public | private`);
-                    }
-                    settings.mode = nextMode;
-                    saveSettings(settings);
-                    await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
-                    break;
-                }
-
-                case "autostatusview":
-                case "alwaysonline":
-                case "autodl":
-                case "autoreact":
-                case "autobgm": {
-                    const stateArg = (args[0] || "").toLowerCase();
-                    if (!["on", "off"].includes(stateArg)) {
-                        return reply(`Usage: ${CONFIG.PREFIX}${cmd} on | off`);
-                    }
-                    settings[cmd] = stateArg === "on";
-                    saveSettings(settings);
-
-                    if (cmd === "alwaysonline") {
-                        await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
-                    }
-                    await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
-                    break;
-                }
-
-                case "play":
-                case "song": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
-                    await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
-                    try {
-                        const searchUrl = `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`;
-                        const r = await fetch(searchUrl);
-                        const j = await r.json().catch(() => ({}));
-                        const top = j?.results?.[0] || j?.data?.[0];
-                        if (!top?.url) {
-                            return reply(`🔎 Found query: *${query}* (Configure audio API for direct MP3 stream).`);
-                        }
-                        await sock.sendMessage(remoteJid, {
-                            text: `🎧 *${top.title || query}*\n🔗 ${top.url}`,
-                        }, { quoted: msg });
-                    } catch {
-                        await reply(`❌ Could not fetch *${query}* right now.`);
-                    }
-                    break;
-                }
-
-                case "image": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}image <prompt>`);
-                    const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(query)}?nologo=true`;
-                    try {
-                        await sock.sendMessage(remoteJid, {
-                            image: { url: imgUrl },
-                            caption: `🖼️ *${CONFIG.BOT_NAME}* — ${query}`,
-                        }, { quoted: msg });
-                    } catch {
-                        await reply(`❌ Image generation failed for: ${query}`);
-                    }
-                    break;
-                }
-
-                case "pair": {
-                    const digits = (query || "").replace(/\D/g, "");
-                    if (!digits) {
-                        return reply(`Usage: ${CONFIG.PREFIX}pair 919356730236`);
-                    }
-                    await reply(`⏳ Generating pairing code for *${digits}*...`);
-                    try {
-                        const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
-                        const data = await r.json();
-                        if (r.ok && data?.code) {
-                            await reply(
-                                `🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n` +
-                                `📱 Number: ${digits}\n` +
-                                `🔢 Code: *${data.code}*`
-                            );
+                        if (arg === "random") {
+                            settings.menuStyle = Math.floor(Math.random() * 100) + 1;
                         } else {
-                            await reply(`❌ Pair error: ${data?.error || "Failed to generate code"}`);
+                            const num = Number(arg);
+                            if (!Number.isInteger(num) || num < 1 || num > 100) {
+                                return reply(`Choose between 1 and 100 (or random).`);
+                            }
+                            settings.menuStyle = num;
                         }
-                    } catch (err) {
-                        await reply(`❌ Pair API unreachable: ${err?.message || "error"}`);
+                        saveSettings(settings);
+                        await reply(`✅ Menu style set to *#${settings.menuStyle}* (${getMenuTheme(settings.menuStyle).name})`);
+                        break;
                     }
-                    break;
-                }
 
-                default:
-                    break;
+                    case "menusize": {
+                        const sz = (args[0] || "").toLowerCase();
+                        if (!["small", "default", "big"].includes(sz)) {
+                            return reply(`Usage: ${CONFIG.PREFIX}menusize small | default | big`);
+                        }
+                        settings.menuSize = sz;
+                        saveSettings(settings);
+                        await reply(`✅ Menu size set to *${sz.toUpperCase()}*`);
+                        break;
+                    }
+
+                    case "mp3": {
+                        const quotedVideo =
+                            msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage ||
+                            msg.message?.videoMessage;
+                        if (!quotedVideo) {
+                            return reply(`Reply to a video with ${CONFIG.PREFIX}mp3`);
+                        }
+                        try {
+                            const stream = await downloadContentFromMessage(quotedVideo, "video");
+                            const chunks = [];
+                            for await (const chunk of stream) chunks.push(chunk);
+                            const videoBuf = Buffer.concat(chunks);
+                            const mp3Buf = await convertVideoToMp3(videoBuf);
+                            if (!mp3Buf) {
+                                return reply("❌ MP3 conversion failed (check ffmpeg).");
+                            }
+                            await sock.sendMessage(remoteJid, {
+                                audio: mp3Buf,
+                                mimetype: "audio/mpeg",
+                                ptt: false,
+                            }, { quoted: msg });
+                        } catch (err) {
+                            await reply(`❌ MP3 error: ${err?.message || "error"}`);
+                        }
+                        break;
+                    }
+
+                    case "settings": {
+                        await reply(buildSettingsText());
+                        break;
+                    }
+
+                    case "ping": {
+                        const t0 = Date.now();
+                        const sent = await reply("🏓 Pinging...");
+                        const lat = Date.now() - t0;
+                        await sock.sendMessage(remoteJid, {
+                            text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
+                            edit: sent?.key,
+                        }).catch(() => reply(`⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`));
+                        break;
+                    }
+
+                    case "ping2": {
+                        const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+                        await reply(
+                            `🛰️ *${CONFIG.BOT_NAME} DIAGNOSTICS*\n` +
+                            `• Uptime: ${formatUptime(Date.now() - startTime)}\n` +
+                            `• RAM: ${mem} MB\n` +
+                            `• Mode: ${settings.mode.toUpperCase()}\n` +
+                            `• Menu: #${settings.menuStyle} (${settings.menuSize})\n` +
+                            `• Prefix: ${CONFIG.PREFIX}`
+                        );
+                        break;
+                    }
+
+                    case "mode": {
+                        const nextMode = (args[0] || "").toLowerCase();
+                        if (!["public", "private"].includes(nextMode)) {
+                            return reply(`Usage: ${CONFIG.PREFIX}mode public | private`);
+                        }
+                        settings.mode = nextMode;
+                        saveSettings(settings);
+                        await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
+                        break;
+                    }
+
+                    case "autostatusview":
+                    case "alwaysonline":
+                    case "autodl":
+                    case "autoreact":
+                    case "autobgm": {
+                        const stateArg = (args[0] || "").toLowerCase();
+                        if (!["on", "off"].includes(stateArg)) {
+                            return reply(`Usage: ${CONFIG.PREFIX}${cmd} on | off`);
+                        }
+                        settings[cmd] = stateArg === "on";
+                        saveSettings(settings);
+
+                        if (cmd === "alwaysonline") {
+                            await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
+                        }
+                        await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                        break;
+                    }
+
+                    case "play":
+                    case "song": {
+                        if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
+                        await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
+                        try {
+                            const searchUrl = `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`;
+                            const r = await fetch(searchUrl);
+                            const j = await r.json().catch(() => ({}));
+                            const top = j?.results?.[0] || j?.data?.[0];
+                            if (!top?.url) {
+                                return reply(`🔎 Found query: *${query}* (Configure audio API for direct MP3 stream).`);
+                            }
+                            await sock.sendMessage(remoteJid, {
+                                text: `🎧 *${top.title || query}*\n🔗 ${top.url}`,
+                            }, { quoted: msg });
+                        } catch {
+                            await reply(`❌ Could not fetch *${query}* right now.`);
+                        }
+                        break;
+                    }
+
+                    case "image": {
+                        if (!query) return reply(`Usage: ${CONFIG.PREFIX}image <prompt>`);
+                        const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(query)}?nologo=true`;
+                        try {
+                            await sock.sendMessage(remoteJid, {
+                                image: { url: imgUrl },
+                                caption: `🖼️ *${CONFIG.BOT_NAME}* — ${query}`,
+                            }, { quoted: msg });
+                        } catch {
+                            await reply(`❌ Image generation failed for: ${query}`);
+                        }
+                        break;
+                    }
+
+                    case "pair": {
+                        const digits = (query || "").replace(/\D/g, "");
+                        if (!digits) {
+                            return reply(`Usage: ${CONFIG.PREFIX}pair 919356730236`);
+                        }
+                        await reply(`⏳ Generating pairing code for *${digits}*...`);
+                        try {
+                            const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
+                            const data = await r.json();
+                            if (r.ok && data?.code) {
+                                await reply(
+                                    `🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n` +
+                                    `📱 Number: ${digits}\n` +
+                                    `🔢 Code: *${data.code}*`
+                                );
+                            } else {
+                                await reply(`❌ Pair error: ${data?.error || "Failed to generate code"}`);
+                            }
+                        } catch (err) {
+                            await reply(`❌ Pair API unreachable: ${err?.message || "error"}`);
+                        }
+                        break;
+                    }
+
+                    default:
+                        break;
+                }
             }
         });
     } catch (err) {
