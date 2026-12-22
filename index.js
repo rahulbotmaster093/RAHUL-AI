@@ -28,6 +28,8 @@ const CONFIG = {
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
+    STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup.lock"),
+    STARTUP_COOLDOWN_MS: 12 * 60 * 60 * 1000, // 12 hours
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
 };
 
@@ -69,7 +71,38 @@ let reconnectAttempts = 0;
 let reconnectTimer = null;
 let keepAliveTimer = null;
 let activeSock = null;
+let startupSentGlobal = false;
+let startupSendingInProgress = false;
 const viewedStatusIds = new Set();
+
+function shouldSendStartupMessage(ownerJid) {
+    if (!ownerJid) return false;
+    if (startupSentGlobal || startupSendingInProgress) return false;
+    try {
+        if (fs.existsSync(CONFIG.STARTUP_LOCK_FILE)) {
+            const lockData = JSON.parse(fs.readFileSync(CONFIG.STARTUP_LOCK_FILE, "utf8"));
+            if (
+                lockData?.jid === ownerJid &&
+                typeof lockData?.sentAt === "number" &&
+                Date.now() - lockData.sentAt < CONFIG.STARTUP_COOLDOWN_MS
+            ) {
+                startupSentGlobal = true;
+                return false;
+            }
+        }
+    } catch {}
+    return true;
+}
+
+function markStartupMessageSent(ownerJid) {
+    startupSentGlobal = true;
+    try {
+        fs.writeFileSync(
+            CONFIG.STARTUP_LOCK_FILE,
+            JSON.stringify({ jid: ownerJid, sentAt: Date.now() })
+        );
+    } catch {}
+}
 
 // ===================== LED EDGE LIGHTING BANNER LOGS =====================
 const LED_PALETTE = [
@@ -485,8 +518,6 @@ async function startBot() {
         activeSock = sock;
         sock.ev.on("creds.update", saveCreds);
 
-        let startupSent = false;
-
         sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
             if (connection === "open") {
                 isConnected = true;
@@ -504,27 +535,31 @@ async function startBot() {
                     try { await sock.sendPresenceUpdate("available"); } catch {}
                 }
 
-                if (!startupSent) {
-                    startupSent = true;
-                    const ownerJid = normalizeJid(sock.user?.id || "");
-                    if (ownerJid) {
-                        const caption = [
-                            `🚀 *${CONFIG.BOT_NAME} IS ONLINE*`,
-                            `👑 Owner: ${CONFIG.OWNER_NAME}`,
-                            `🔹 Prefix: ${CONFIG.PREFIX}`,
-                            `🎨 Menu Style: #${settings.menuStyle}/100 (${settings.menuSize})`,
-                            `⚙️ Mode: ${settings.mode.toUpperCase()}`,
-                            `Type *${CONFIG.PREFIX}menu* to start.`,
-                        ].join("\n");
+                const ownerJid = normalizeJid(sock.user?.id || "");
+                if (shouldSendStartupMessage(ownerJid)) {
+                    startupSendingInProgress = true;
+                    const caption = [
+                        `🚀 *${CONFIG.BOT_NAME} IS ONLINE*`,
+                        `👑 Owner: ${CONFIG.OWNER_NAME}`,
+                        `🔹 Prefix: ${CONFIG.PREFIX}`,
+                        `🎨 Menu Style: #${settings.menuStyle}/100 (${settings.menuSize})`,
+                        `⚙️ Mode: ${settings.mode.toUpperCase()}`,
+                        `Type *${CONFIG.PREFIX}menu* to start.`,
+                    ].join("\n");
 
+                    try {
+                        await sock.sendMessage(ownerJid, {
+                            image: { url: CONFIG.STARTUP_IMAGE },
+                            caption,
+                        });
+                        markStartupMessageSent(ownerJid);
+                    } catch {
                         try {
-                            await sock.sendMessage(ownerJid, {
-                                image: { url: CONFIG.STARTUP_IMAGE },
-                                caption,
-                            });
-                        } catch {
-                            await sock.sendMessage(ownerJid, { text: caption }).catch(() => {});
-                        }
+                            await sock.sendMessage(ownerJid, { text: caption });
+                            markStartupMessageSent(ownerJid);
+                        } catch {}
+                    } finally {
+                        startupSendingInProgress = false;
                     }
                 }
             }
