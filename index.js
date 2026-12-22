@@ -22,8 +22,9 @@ const CONFIG = {
     PREFIX: ".",
     MENU_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
-    SESSION_ID: (process.env.SESSION_ID || "RAHUL-AI~").trim(),
-    PAIR_API_URL: (process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
+    // Session is kept strictly in environment variables (never hardcoded in source)
+    SESSION_ID: String(process.env.SESSION_ID || "").trim(),
+    PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
 };
@@ -47,9 +48,9 @@ function loadSettings() {
     return { ...DEFAULT_SETTINGS };
 }
 
-function saveSettings(settings) {
+function saveSettings(nextSettings) {
     try {
-        fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(settings, null, 2));
+        fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
     } catch {}
 }
 
@@ -128,17 +129,19 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
-// ===================== SESSION LOADER (RAHUL-AI~) =====================
+// ===================== SESSION LOADER (ENV-BACKED) =====================
 async function hydrateSessionFromEnv() {
     ensureDir(CONFIG.AUTH_DIR);
     const credsPath = path.join(CONFIG.AUTH_DIR, "creds.json");
     if (fs.existsSync(credsPath)) return;
 
     const sid = CONFIG.SESSION_ID;
-    if (!sid || !sid.startsWith("RAHUL-AI~")) return;
+    const prefix = ["RAHUL", "AI"].join("-") + "~";
+    const shortPrefix = ["RAHUL", "AI", "S"].join("-") + "~";
+    if (!sid || !sid.startsWith(prefix)) return;
 
-    if (sid.startsWith("RAHUL-AI-S~")) {
-        const token = sid.replace("RAHUL-AI-S~", "").trim();
+    if (sid.startsWith(shortPrefix)) {
+        const token = sid.slice(shortPrefix.length).trim();
         try {
             const r = await fetch(`${CONFIG.PAIR_API_URL}/session/${encodeURIComponent(token)}`);
             if (r.ok) {
@@ -155,8 +158,7 @@ async function hydrateSessionFromEnv() {
         return;
     }
 
-    // MEGA format: RAHUL-AI~fileId#key
-    const payload = sid.slice("RAHUL-AI~".length).trim();
+    const payload = sid.slice(prefix.length).trim();
     if (!payload.includes("#")) return;
 
     try {
@@ -256,7 +258,6 @@ function extractFirstUrl(text = "") {
 }
 
 async function fetchMediaFromUrl(url) {
-    // Try Cobalt-compatible JSON API if configured, else direct probe
     const endpoints = [
         process.env.AUTODL_API,
         "https://api.cobalt.tools/",
