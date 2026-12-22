@@ -1,0 +1,15 @@
+{
+  "name": "rahul-ai",
+  "version": "1.0.0",
+  "description": "RAHUL AI WhatsApp Bot",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "latest",
+    "megajs": "^1.3.0",
+    "pino": "^9.0.0"
+  }
+}
