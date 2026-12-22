@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import zlib from "zlib";
+import http from "http";
 import { spawn } from "child_process";
 import pino from "pino";
 import {
@@ -22,6 +23,7 @@ const CONFIG = {
     PREFIX: ".",
     MENU_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
+    PORT: Number(process.env.PORT || 8000),
     // Session is kept strictly in environment variables (never hardcoded in source)
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
@@ -57,6 +59,36 @@ function saveSettings(nextSettings) {
 let settings = loadSettings();
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
+let isConnected = false;
+
+// ===================== KOYEB HEALTH SERVER =====================
+function startHealthServer() {
+    const server = http.createServer((req, res) => {
+        const urlPath = (req.url || "/").split("?")[0];
+        if (urlPath === "/" || urlPath === "/health" || urlPath === "/healthz") {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    status: "ok",
+                    bot: CONFIG.BOT_NAME,
+                    connected: isConnected,
+                    uptimeSec: Math.floor((Date.now() - startTime) / 1000),
+                })
+            );
+            return;
+        }
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("OK");
+    });
+
+    server.on("error", (err) => {
+        console.log("[HEALTH] Server error:", err?.message || err);
+    });
+
+    server.listen(CONFIG.PORT, "0.0.0.0", () => {
+        console.log(`[HEALTH] Listening on port ${CONFIG.PORT}`);
+    });
+}
 
 // ===================== HELPERS =====================
 function ensureDir(dir) {
@@ -177,62 +209,47 @@ async function hydrateSessionFromEnv() {
 
 // ===================== MENUS & SETTINGS TEXT =====================
 function buildMenu1() {
+    const p = CONFIG.PREFIX;
     return [
-        `╔══════════════════════════╗`,
-        `   ⚡ *${CONFIG.BOT_NAME}* — MAIN MENU`,
-        `╚══════════════════════════╝`,
-        `👑 *Owner:* ${CONFIG.OWNER_NAME}`,
-        `🔹 *Prefix:* ${CONFIG.PREFIX}`,
-        `⚙️ *Mode:* ${settings.mode.toUpperCase()}`,
-        `⏱️ *Uptime:* ${formatUptime(Date.now() - startTime)}`,
-        ``,
-        `📌 *Commands:*`,
-        `• ${CONFIG.PREFIX}menu`,
-        `• ${CONFIG.PREFIX}menu2`,
-        `• ${CONFIG.PREFIX}settings`,
-        `• ${CONFIG.PREFIX}ping`,
-        `• ${CONFIG.PREFIX}ping2`,
-        `• ${CONFIG.PREFIX}mode <public|private>`,
-        `• ${CONFIG.PREFIX}autostatusview <on|off>`,
-        `• ${CONFIG.PREFIX}alwaysonline <on|off>`,
-        `• ${CONFIG.PREFIX}autodl <on|off>`,
-        `• ${CONFIG.PREFIX}autoreact <on|off>`,
-        `• ${CONFIG.PREFIX}autobgm <on|off>`,
-        `• ${CONFIG.PREFIX}play <query>`,
-        `• ${CONFIG.PREFIX}song <query>`,
-        `• ${CONFIG.PREFIX}image <prompt>`,
-        `• ${CONFIG.PREFIX}pair <919356730236>`,
-        `• Reply to status: send / give`,
+        `⚡ *${CONFIG.BOT_NAME}* · *${CONFIG.OWNER_NAME}*`,
+        `Mode: ${settings.mode.toUpperCase()} | Up: ${formatUptime(Date.now() - startTime)}`,
+        `──────────────────────`,
+        `• ${p}menu · ${p}menu2 · ${p}settings`,
+        `• ${p}ping · ${p}ping2 · ${p}mode <pub/priv>`,
+        `• ${p}autostatusview · ${p}alwaysonline`,
+        `• ${p}autodl · ${p}autoreact · ${p}autobgm`,
+        `• ${p}play · ${p}song · ${p}mp3 · ${p}image`,
+        `• ${p}pair <number>`,
+        `• Status reply: send / sent / give`,
     ].join("\n");
 }
 
 function buildMenu2() {
+    const p = CONFIG.PREFIX;
     return [
-        `┏━━━━━━━━━━━━━━━━━━━━━━┓`,
-        `┃  ✦ *${CONFIG.BOT_NAME} V2* ✦`,
-        `┗━━━━━━━━━━━━━━━━━━━━━━┛`,
-        `  ▸ *Creator* : ${CONFIG.OWNER_NAME}`,
-        `  ▸ *Prefix*  : \`${CONFIG.PREFIX}\``,
-        `  ▸ *Status*  : Active & Ready`,
+        `✦ *${CONFIG.BOT_NAME} NEXUS* ✦`,
+        `Owner : ${CONFIG.OWNER_NAME}  |  Prefix : \`${p}\``,
         ``,
-        `┌─「 ⚡ *SYSTEM & MODES* 」`,
-        `│ ${CONFIG.PREFIX}ping  |  ${CONFIG.PREFIX}ping2`,
-        `│ ${CONFIG.PREFIX}mode  |  ${CONFIG.PREFIX}settings`,
-        `└──────────────────────`,
-        `┌─「 🎛️ *AUTO CONTROLS* 」`,
-        `│ ${CONFIG.PREFIX}autostatusview on/off`,
-        `│ ${CONFIG.PREFIX}alwaysonline on/off`,
-        `│ ${CONFIG.PREFIX}autodl on/off (Chat Only)`,
-        `│ ${CONFIG.PREFIX}autoreact on/off`,
-        `│ ${CONFIG.PREFIX}autobgm on/off`,
-        `└──────────────────────`,
-        `┌─「 🎧 *MEDIA & TOOLS* 」`,
-        `│ ${CONFIG.PREFIX}play <song>  |  ${CONFIG.PREFIX}song <song>`,
-        `│ ${CONFIG.PREFIX}image <prompt>`,
-        `│ ${CONFIG.PREFIX}pair <number>`,
-        `│ Reply status: send / give (Video + MP3)`,
-        `└──────────────────────`,
+        `[CORE]  ${p}menu  ${p}menu2  ${p}settings  ${p}mode`,
+        `[STATS] ${p}ping  ${p}ping2`,
+        `[AUTO]  ${p}autostatusview  ${p}alwaysonline  ${p}autodl  ${p}autoreact  ${p}autobgm`,
+        `[MEDIA] ${p}play  ${p}song  ${p}mp3  ${p}image  ${p}pair`,
+        `[STORY] Reply video/image status -> send / sent / give`,
     ].join("\n");
+}
+
+function buildMenuContextInfo(title, body) {
+    return {
+        externalAdReply: {
+            title,
+            body,
+            mediaType: 1,
+            renderLargerThumbnail: false,
+            showAdAttribution: false,
+            thumbnailUrl: CONFIG.MENU_IMAGE,
+            sourceUrl: CONFIG.MENU_IMAGE,
+        },
+    };
 }
 
 function buildSettingsText() {
@@ -318,6 +335,7 @@ async function startBot() {
 
     sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
         if (connection === "open") {
+            isConnected = true;
             console.log(`[${CONFIG.BOT_NAME}] Connected successfully!`);
             if (settings.alwaysonline) {
                 try { await sock.sendPresenceUpdate("available"); } catch {}
@@ -348,6 +366,7 @@ async function startBot() {
         }
 
         if (connection === "close") {
+            isConnected = false;
             const code =
                 lastDisconnect?.error?.output?.statusCode ??
                 lastDisconnect?.error?.statusCode ??
@@ -390,7 +409,7 @@ async function startBot() {
             sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
         }
 
-        // 3) Status Reply Media Sender ("send", "sent", "give" -> Video + MP3)
+        // 3) Status Reply Media Sender ("send", "sent", "give" -> Video/Image + MP3, NO caption)
         const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
         const isReplyToStatus =
             !isStatus &&
@@ -406,10 +425,7 @@ async function startBot() {
                     for await (const chunk of stream) chunks.push(chunk);
                     const videoBuf = Buffer.concat(chunks);
 
-                    await sock.sendMessage(remoteJid, {
-                        video: videoBuf,
-                        caption: `🎬 *${CONFIG.BOT_NAME}* Status Video`,
-                    }, { quoted: msg });
+                    await sock.sendMessage(remoteJid, { video: videoBuf }, { quoted: msg });
 
                     const mp3Buf = await convertVideoToMp3(videoBuf);
                     if (mp3Buf) {
@@ -425,10 +441,7 @@ async function startBot() {
                     for await (const chunk of stream) chunks.push(chunk);
                     const imgBuf = Buffer.concat(chunks);
 
-                    await sock.sendMessage(remoteJid, {
-                        image: imgBuf,
-                        caption: `🖼️ *${CONFIG.BOT_NAME}* Status Image`,
-                    }, { quoted: msg });
+                    await sock.sendMessage(remoteJid, { image: imgBuf }, { quoted: msg });
                 }
             } catch (err) {
                 await sock.sendMessage(remoteJid, {
@@ -485,25 +498,44 @@ async function startBot() {
 
         switch (cmd) {
             case "menu": {
-                try {
-                    await sock.sendMessage(remoteJid, {
-                        image: { url: CONFIG.MENU_IMAGE },
-                        caption: buildMenu1(),
-                    }, { quoted: msg });
-                } catch {
-                    await reply(buildMenu1());
-                }
+                await sock.sendMessage(remoteJid, {
+                    text: buildMenu1(),
+                    contextInfo: buildMenuContextInfo(CONFIG.BOT_NAME, `Owner: ${CONFIG.OWNER_NAME}`),
+                }, { quoted: msg });
                 break;
             }
 
             case "menu2": {
+                await sock.sendMessage(remoteJid, {
+                    text: buildMenu2(),
+                    contextInfo: buildMenuContextInfo(`${CONFIG.BOT_NAME} V2`, `Prefix: ${CONFIG.PREFIX}`),
+                }, { quoted: msg });
+                break;
+            }
+
+            case "mp3": {
+                const quotedVideo =
+                    msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage ||
+                    msg.message?.videoMessage;
+                if (!quotedVideo) {
+                    return reply(`Reply to a video with ${CONFIG.PREFIX}mp3`);
+                }
                 try {
+                    const stream = await downloadContentFromMessage(quotedVideo, "video");
+                    const chunks = [];
+                    for await (const chunk of stream) chunks.push(chunk);
+                    const videoBuf = Buffer.concat(chunks);
+                    const mp3Buf = await convertVideoToMp3(videoBuf);
+                    if (!mp3Buf) {
+                        return reply("❌ MP3 conversion failed (check ffmpeg).");
+                    }
                     await sock.sendMessage(remoteJid, {
-                        image: { url: CONFIG.MENU_IMAGE },
-                        caption: buildMenu2(),
+                        audio: mp3Buf,
+                        mimetype: "audio/mpeg",
+                        ptt: false,
                     }, { quoted: msg });
-                } catch {
-                    await reply(buildMenu2());
+                } catch (err) {
+                    await reply(`❌ MP3 error: ${err?.message || "error"}`);
                 }
                 break;
             }
@@ -631,6 +663,7 @@ async function startBot() {
     });
 }
 
+startHealthServer();
 startBot().catch((err) => {
     console.error("Fatal error:", err);
     process.exit(1);
