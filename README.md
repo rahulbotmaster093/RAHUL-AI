@@ -1,103 +1,102 @@
 <div align="center">
 
-<img src="https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg" alt="RAHUL AI Banner" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F2027,50:2C5364,100:00C9FF&height=220&section=header&text=RAHUL%20AI&fontSize=70&fontColor=ffffff&animation=fadeIn&desc=WhatsApp%20Bot%20by%20RAHUL%20MASTER&descAlignY=68" width="100%" alt="RAHUL AI" />
 
-# ⚡ RAHUL AI ⚡
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=3000&pause=800&color=00C9FF&center=true&vCenter=true&width=500&lines=Multi-Session+WhatsApp+Bot;Auto+Status+%2B+Media+Tools;Powered+by+Baileys" alt="Typing" />
 
-### 🤖 Next-Gen WhatsApp Bot
+<br><br>
 
-<p>
-  <img src="https://img.shields.io/badge/Owner-RAHUL%20MASTER-FF006E?style=flat-square" alt="Owner" />
-  <img src="https://img.shields.io/badge/Node.js-ESM-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/Baileys-WhiskeySockets-25D366?style=flat-square&logo=whatsapp&logoColor=white" alt="Baileys" />
-</p>
+<img src="https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg" alt="RAHUL AI Banner" width="85%" />
 
-## 🚀 Get Started
-
-**Step 1: Session ID मिळवा**
+<br><br>
 
 <a href="https://rahul-ai-pair.onrender.com/">
-  <img src="https://img.shields.io/badge/GET%20PAIR%20CODE-00C853?style=for-the-badge&logo=whatsapp&logoColor=white" alt="Get Pair Code" height="42" />
+  <img src="https://img.shields.io/badge/%F0%9F%94%91_PAIR_CODE-00C9FF?style=for-the-badge&logo=whatsapp&logoColor=white" height="45" alt="Pair Code" />
 </a>
-
-**Step 2: Bot Deploy करा**
-
+&nbsp;&nbsp;
 <a href="https://app.koyeb.com/deploy?name=rahul-ai&type=git&repository=github.com%2Frahulbotmaster093%2FRAHUL-AI&branch=main&builder=dockerfile&instance_type=free&regions=fra&instances_min=0&autoscaling_sleep_idle_delay=3900&ports=8000%3Bhttp%3B%2F&env%5BSESSION_ID%5D=&env%5BPREFIX%5D=.&env%5BAUTO_READ_STATUS%5D=true&env%5BPORT%5D=8000">
-  <img src="https://img.shields.io/badge/DEPLOY%20TO%20KOYEB-121212?style=for-the-badge&logo=koyeb&logoColor=white" alt="Deploy to Koyeb" height="42" />
+  <img src="https://img.shields.io/badge/%F0%9F%9A%80_DEPLOY_KOYEB-6C47FF?style=for-the-badge&logo=koyeb&logoColor=white" height="45" alt="Deploy to Koyeb" />
 </a>
 
 </div>
 
 ---
 
-## ✨ Features
+## ⚡ Quick Start
 
-| 🔥 Feature | 📝 Details |
-| :--- | :--- |
-| 🔗 **Multi-Session** | Extra sessions run in isolated folders (`rahul-ai-sessions/<hash>`), primary stays active |
-| 🎛️ **Interactive Buttons** | `.menu`, `.menu2`, `.settings`, `.ping`, `.pair` |
-| 📺 **Status Automation** | Auto view + status downloader (`send` / `sent` / `give` → video/image + MP3) |
-| 📥 **Media Tools** | Chat-only `AutoDL`, `AutoReact`, `AutoBGM` |
-| 🔒 **Startup Lock** | SHA-256 lock stops duplicate online messages |
+```text
+[1] PAIR CODE button  →  SESSION_ID मिळवा
+[2] DEPLOY KOYEB      →  SESSION_ID paste करा
+[3] Deploy            →  Bot ONLINE ✅
+```
 
 ---
 
-## 📋 Commands
+## 💎 Features
 
-<details open>
-<summary><b>⚙️ General & Settings</b></summary>
-<br>
+<table>
+<tr>
+<td width="50%" valign="top">
 
-| Command | Description |
-| :--- | :--- |
-| `.menu` / `.menu2` | Command menu + buttons |
-| `.settings` | Toggles with live ON/OFF buttons |
-| `.ping` / `.ping2` | Latency & memory check |
-| `.mode <public\|private>` | Switch access mode |
+### 🔗 Multi-Session
+Extra sessions run separately. Primary session stays active.
 
-</details>
+</td>
+<td width="50%" valign="top">
 
-<details>
-<summary><b>🤖 Automation</b></summary>
-<br>
+### 🎛️ Buttons
+`.menu` `.menu2` `.settings` `.ping` `.pair`
 
-| Command | Description |
-| :--- | :--- |
-| `.autostatusview <on\|off>` | Auto status view |
-| `.alwaysonline <on\|off>` | Presence keep-alive |
-| `.autodl <on\|off>` | Chat-only media downloader |
-| `.autoreact <on\|off>` | Random emoji reactions |
-| `.autobgm <on\|off>` | Chat BGM notifications |
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-</details>
+### 📺 Status Tools
+Auto view. Reply `send` / `sent` / `give` to download video, image or MP3.
 
-<details>
-<summary><b>🎵 Media</b></summary>
-<br>
+</td>
+<td width="50%" valign="top">
 
-| Command | Description |
-| :--- | :--- |
-| `.play <query>` / `.song <query>` | Search tracks |
-| `.mp3` | Replied video to MP3 |
-| `.image <prompt>` | Generate an image |
+### 🤖 Automation
+AutoDL, AutoReact, AutoBGM and a one-time startup lock.
 
-</details>
-
-<details>
-<summary><b>🔗 Pairing</b></summary>
-<br>
-
-| Command | Description |
-| :--- | :--- |
-| `.pair <number>` | Request pairing code |
-| `.connect <SESSION_ID>` | Connect an extra session |
-| `rahulaiconnect=<SESSION_ID>` | Same as `.connect` |
-
-</details>
+</td>
+</tr>
+</table>
 
 ---
 
-## 🛠️ Environment Variables
+## 🧾 Command List
+
+```yaml
+General:
+  .menu / .menu2            : Command menu
+  .settings                 : ON/OFF toggles
+  .ping / .ping2            : Latency and memory
+  .mode <public|private>    : Access mode
+
+Automation:
+  .autostatusview <on|off>  : Auto status view
+  .alwaysonline <on|off>    : Presence keep-alive
+  .autodl <on|off>          : Media downloader
+  .autoreact <on|off>       : Emoji reactions
+  .autobgm <on|off>         : Chat BGM
+
+Media:
+  .play / .song <query>     : Search tracks
+  .mp3                      : Video to MP3
+  .image <prompt>           : Generate image
+
+Pairing:
+  .pair <number>            : Pairing code
+  .connect <SESSION_ID>     : Extra session
+  rahulaiconnect=<SESSION_ID> : Same as .connect
+```
+
+---
+
+## 🔧 Config
 
 ```env
 SESSION_ID=RAHUL-AI~your_primary_session_here
@@ -107,14 +106,13 @@ AUTO_READ_STATUS=true
 PREFIX=.
 ```
 
-> ⚠️ **Security:** तुमचा `SESSION_ID` कोणालाही देऊ नका आणि GitHub वर upload करू नका.
-
----
+> [!WARNING]
+> तुमचा `SESSION_ID` कोणालाही share करू नका.
 
 <div align="center">
 
-**Made with ❤️ by RAHUL MASTER**
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:00C9FF,100:0F2027&height=120&section=footer" width="100%" alt="footer" />
 
-⭐ आवडल्यास repo ला Star द्या
+**⭐ Star the repo • Made by RAHUL MASTER**
 
 </div>
