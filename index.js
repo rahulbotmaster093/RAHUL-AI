@@ -200,7 +200,7 @@ function menuButtons(page = 1) {
             { id: `${p}allcmd`, text: "📜 All Commands List" },
         ],
         2: [
-            cmd("play", "🎶"), cmd("song", "🎧"), cmd("songinfo", "ℹ️"), cmd("mp3", "🎼"),
+            cmd("play", "🎶"), cmd("song", "🎧"), cmd("audiomack", "🎚️"), cmd("songinfo", "ℹ️"), cmd("mp3", "🎼"),
             cmd("image", "🖼️"), cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"), back,
         ],
         3: [
@@ -208,8 +208,8 @@ function menuButtons(page = 1) {
             cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
         ],
         4: [
-            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("apis", "🌐"), cmd("apitest", "🧪"),
-            cmd("status", "📸"), cmd("settings", "⚙️"), cmd("btnmode off", "🔢"), back,
+            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("alive", "💚"), cmd("uptime", "⏱️"),
+            cmd("apis", "🌐"), cmd("apitest", "🧪"), cmd("sessions", "🔗"), cmd("settings", "⚙️"), back,
         ],
     };
     return pages[page];
@@ -293,8 +293,8 @@ function menuSections() {
             row("btnmode off", "Buttons band, number menu"),
         ] },
         { title: "MEDIA", rows: [
-            row("play", "Song search"), row("song", "Song search"), row("songinfo", "Song details"),
-            row("mp3", "Video to MP3"), row("image", "AI image"), row("pair", "Pairing code"),
+            row("play", "Song search"), row("song", "Song search"), row("audiomack", "Audiomack audio"),
+            row("songinfo", "Song details"), row("mp3", "Video to MP3"), row("image", "AI image"), row("pair", "Pairing code"),
         ] },
         { title: "API & CUSTOM", rows: [
             row("apis", "List APIs"), row("setapi", "Switch/add API"), row("delapi", "Delete API"),
@@ -303,8 +303,9 @@ function menuSections() {
             row("realod", "Reload config"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
-            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
-            row("status", "send / sent / give"),
+            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("alive", "Bot status"),
+            row("uptime", "Runtime"), row("owner", "Owner info"), row("sessions", "Extra sessions"),
+            row("connect", "Multi-session"), row("status", "send / sent / give"),
         ] },
     ];
 }
@@ -329,8 +330,8 @@ const buttonJs = {
             ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
             : buttons;
 
+        // Keep original menu layout clean without duplicating poll title inside caption
         const fullCaption = [
-            title ? `*${title}*` : "",
             text || "",
             !settings.buttons && options.length
                 ? `*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
@@ -425,7 +426,7 @@ function printLedBanner(frame = 0, statusLabel = null) {
         `${c2}${BOLD}║  ${c3}██████╗  █████╗ ██╗  ██╗██╗   ██╗██╗      █████╗ ██╗${c2}  ║${RESET}`,
         `${c2}${BOLD}║  ${c3}██╔══██╗██╔══██╗██║  ██║██║   ██║██║     ██╔══██╗██║${c2}  ║${RESET}`,
         `${c3}${BOLD}║  ${c1}██████╔╝███████║███████║██║   ██║██║     ███████║██║${c3}  ║${RESET}`,
-        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██╔══██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
+        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██║  ██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}██║  ██║██║  ██║██║  ██║╚██████╔╝███████╗██║  ██║██║${c1}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝${c1}  ║${RESET}`,
         `${c2}${BOLD}║   OWNER: ${CONFIG.OWNER_NAME.padEnd(16)} STATUS: ${stateText}   ║${RESET}`,
@@ -719,27 +720,55 @@ function getOrderedApiBases() {
     return ordered;
 }
 
+async function resolveAudiomackUrl(audiomackUrl) {
+    const apiBases = getOrderedApiBases();
+    const keyParam = CONFIG.API_KEY ? `&apiKey=${encodeURIComponent(CONFIG.API_KEY)}` : "";
+
+    for (const base of apiBases) {
+        const json = await fetchJsonWithTimeout(
+            `${base}/audiomack?url=${encodeURIComponent(audiomackUrl)}${keyParam}`,
+            {},
+            10000
+        );
+        if (!json) continue;
+        const audioUrl = pickAudioUrlFromPayload(json);
+        const title = json.title || json.data?.title || json.result?.title || "Audiomack Track";
+        const thumbnail = json.thumbnail || json.data?.thumbnail || json.result?.thumbnail || "";
+        if (audioUrl) {
+            return { title, watchUrl: audiomackUrl, thumbnail, audioUrl };
+        }
+    }
+    return null;
+}
+
 async function searchAndResolveSong(query) {
+    const cleanQuery = String(query || "").trim();
+    if (/https?:\/\/(?:www\.)?audiomack\.com\//i.test(cleanQuery)) {
+        const direct = await resolveAudiomackUrl(cleanQuery);
+        if (direct) return direct;
+    }
+
     const apiBases = getOrderedApiBases();
     const envSongApi = String(process.env.SONG_API_URL || process.env.AUDIO_API_URL || "").trim().replace(/\/+$/, "");
     const keyParam = CONFIG.API_KEY ? `&apiKey=${encodeURIComponent(CONFIG.API_KEY)}` : "";
 
     const candidateUrls = [
-        envSongApi ? `${envSongApi}${envSongApi.includes("?") ? "&" : "?"}q=${encodeURIComponent(query)}${keyParam}` : "",
+        envSongApi ? `${envSongApi}${envSongApi.includes("?") ? "&" : "?"}q=${encodeURIComponent(cleanQuery)}${keyParam}` : "",
         ...apiBases.flatMap((base) => [
-            `${base}/play?q=${encodeURIComponent(query)}${keyParam}`,
-            `${base}/song?q=${encodeURIComponent(query)}${keyParam}`,
-            `${base}/ytmp3?q=${encodeURIComponent(query)}${keyParam}`,
-            `${base}/download/ytmp3?q=${encodeURIComponent(query)}${keyParam}`,
-            `${base}/audio?q=${encodeURIComponent(query)}${keyParam}`,
-            `${base}/search?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/play?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/song?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/audiomack?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/ytmp3?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/download/ytmp3?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/audio?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
+            `${base}/search?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
         ]),
-        `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(query)}&filter=videos`,
-        `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
-        `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`,
+        `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(cleanQuery)}&filter=videos`,
+        `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(cleanQuery)}&type=video`,
+        `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(cleanQuery)}`,
     ].filter(Boolean);
 
-    let title = query;
+    let title = cleanQuery;
     let watchUrl = "";
     let thumbnail = "";
     let audioUrl = "";
@@ -785,6 +814,11 @@ async function searchAndResolveSong(query) {
                 break;
             }
         }
+    }
+
+    if (!audioUrl && watchUrl && /audiomack\.com/i.test(watchUrl)) {
+        const am = await resolveAudiomackUrl(watchUrl);
+        if (am?.audioUrl) return am;
     }
 
     if (!audioUrl && watchUrl) {
@@ -1057,9 +1091,9 @@ function buildMenu() {
             `🌐 API : ${apiConfig.active}`,
             `🔑 Key : ${maskApiKey(CONFIG.API_KEY)}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "alive", "uptime", "owner", "sessions"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA", cmds(["play", "song", "songinfo", "mp3", "image", "pair"])),
+        box("🎵 MEDIA", cmds(["play", "song", "audiomack", "songinfo", "mp3", "image", "pair"])),
         box("🔌 API & CMD", cmds(["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
@@ -1074,7 +1108,8 @@ function buildMenu2() {
         guide("GENERAL", [
             ["menu / menu2 / menu3 / menu4", "Command menus"],
             ["settings", "Live ON/OFF buttons"],
-            ["ping / ping2", "Latency & RAM"],
+            ["ping / ping2 / alive / uptime / owner", "Diagnostics & info"],
+            ["sessions", "Extra linked sessions"],
             ["mode public|private", "Access mode"],
             ["btnmode on|off", "Buttons or numbers"],
         ]),
@@ -1097,7 +1132,8 @@ function buildMenu2() {
             ["realod", "Reload config & cmds"],
         ]),
         guide("MEDIA & CONNECT", [
-            ["play / song <q>", "Search & play music"],
+            ["play / song <q|url>", "Search & play music"],
+            ["audiomack <url>", "Audiomack audio download"],
             ["songinfo <q>", "Song details"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
@@ -1117,11 +1153,11 @@ function buildMenu3(userName) {
             `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
             `👥 Users : ${knownUsers.size}`,
         ]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
+        box("GENERAL", ["menu • menu2 • menu3 • menu4 • alive • uptime • owner • sessions"]),
         box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
         box("API & CMD", ["apis • setapi • delapi • setkey • apikey • apitest", "addcmd • delcmd • listcmd • realod"]),
         box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH", ["play • song • songinfo • image"]),
+        box("SEARCH", ["play • song • audiomack • songinfo • image"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
@@ -1726,6 +1762,40 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
+                case "alive": {
+                    const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+                    await reply(
+                        `💚 *${CONFIG.BOT_NAME} IS ALIVE*\n` +
+                        `• Owner: ${CONFIG.OWNER_NAME}\n` +
+                        `• Uptime: ${formatUptime(Date.now() - startTime)}\n` +
+                        `• RAM: ${mem} MB\n` +
+                        `• Mode: ${settings.mode.toUpperCase()}\n` +
+                        `• Active API: ${apiConfig.active}`
+                    );
+                    break;
+                }
+
+                case "uptime": {
+                    await reply(`⏱️ *${CONFIG.BOT_NAME} Uptime:* ${formatUptime(Date.now() - startTime)}`);
+                    break;
+                }
+
+                case "owner": {
+                    await reply(`👑 *Owner:* ${CONFIG.OWNER_NAME}\n🤖 *Bot:* ${CONFIG.BOT_NAME}\n🔹 *Prefix:* ${CONFIG.PREFIX}`);
+                    break;
+                }
+
+                case "sessions": {
+                    const ids = Array.from(extraSockets.keys());
+                    await reply(
+                        `🔗 *${CONFIG.BOT_NAME} SESSIONS*\n` +
+                        `• Primary: Online (${isConnected ? "✅" : "❌"})\n` +
+                        `• Extra Count: ${ids.length}\n` +
+                        (ids.length ? ids.map((id) => `  - \`${id}\``).join("\n") : "")
+                    );
+                    break;
+                }
+
                 case "mode": {
                     const nextMode = (args[0] || "").toLowerCase();
                     if (!["public", "private"].includes(nextMode)) {
@@ -1757,6 +1827,43 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
+                case "audiomack": {
+                    const quotedText =
+                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.conversation ||
+                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.extendedTextMessage?.text ||
+                        "";
+                    const targetUrl = extractFirstUrl(query || quotedText);
+                    if (!targetUrl) {
+                        return reply(`Usage: ${CONFIG.PREFIX}audiomack https://audiomack.com/...`);
+                    }
+                    await reply(`🎚️ Fetching Audiomack audio...`);
+                    const track = await resolveAudiomackUrl(targetUrl);
+                    if (!track?.audioUrl) {
+                        return reply(`❌ Audiomack audio sapadla nahi. API key/endpoint check kara.`);
+                    }
+                    try {
+                        await sock.sendMessage(remoteJid, {
+                            audio: { url: track.audioUrl },
+                            mimetype: "audio/mpeg",
+                            ptt: false,
+                        }, { quoted: msg });
+                    } catch {
+                        const audioRes = await fetch(track.audioUrl, { headers: { ...getApiAuthHeaders() } });
+                        if (audioRes.ok) {
+                            const rawBuf = Buffer.from(await audioRes.arrayBuffer());
+                            const mp3Buf = (await convertAudioBufferToMp3(rawBuf)) || rawBuf;
+                            await sock.sendMessage(remoteJid, {
+                                audio: mp3Buf,
+                                mimetype: "audio/mpeg",
+                                ptt: false,
+                            }, { quoted: msg });
+                        } else {
+                            await reply(`🎧 *${track.title}*\n🔗 ${track.audioUrl}`);
+                        }
+                    }
+                    break;
+                }
+
                 case "songinfo": {
                     if (!query) return reply(`Usage: ${CONFIG.PREFIX}songinfo <song name>`);
                     const song = await searchAndResolveSong(query);
@@ -1768,7 +1875,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
                 case "play":
                 case "song": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name or audiomack url>`);
                     await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
                     try {
                         const song = await searchAndResolveSong(query);
