@@ -15,8 +15,7 @@ import {
     DisconnectReason,
     downloadContentFromMessage,
     jidNormalizedUser,
-    generateWAMessageFromContent,
-    prepareWAMessageMedia,
+    decryptPollVote,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -89,6 +88,76 @@ const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessio
 
 // ===================== INLINE button.js HELPER =====================
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
+const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmode on)
+
+// Tap buttons for the main menus (WhatsApp poll: max 12 options)
+function menuButtons() {
+    const p = CONFIG.PREFIX;
+    return [
+        { id: `${p}menu`, text: "✦ Menu V1" },
+        { id: `${p}menu2`, text: "📖 Menu V2" },
+        { id: `${p}menu3`, text: "📋 Menu V3" },
+        { id: `${p}menu4`, text: "⚡ Menu V4" },
+        { id: `${p}settings`, text: "⚙️ Settings" },
+        { id: `${p}ping`, text: "🏓 Ping" },
+        { id: `${p}ping2`, text: "🛰️ Ping2" },
+        { id: `${p}status`, text: "📸 Status Help" },
+        { id: `${p}mode public`, text: "🌍 Public Mode" },
+        { id: `${p}mode private`, text: "🔒 Private Mode" },
+        { id: `${p}btnmode off`, text: "🔢 Number Menu" },
+    ];
+}
+
+async function sendPollButtons(sock, jid, options) {
+    const list = options.slice(0, 12);
+    // a poll needs at least 2 options
+    if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
+    const sent = await sock.sendMessage(jid, {
+        poll: { name: `👇 ${CONFIG.BOT_NAME} - Button tap kara`, values: list.map((o) => o.text), selectableCount: 1 },
+    });
+    const secret = sent?.message?.messageContextInfo?.messageSecret;
+    if (sent?.key?.id && secret) {
+        pollButtons.set(sent.key.id, { secret, options: list });
+        if (pollButtons.size > 200) pollButtons.delete(pollButtons.keys().next().value);
+    }
+    return sent;
+}
+
+// Returns the command id of the tapped option, or "" if it is not our poll
+function readPollTap(sock, msg) {
+    const update = msg.message?.pollUpdateMessage;
+    const pollId = update?.pollCreationMessageKey?.id;
+    const poll = pollButtons.get(pollId);
+    if (!poll) return "";
+
+    const clean = (list) => [...new Set(list.filter(Boolean).map((j) => jidNormalizedUser(j)))];
+    const me = [sock.user?.id, sock.user?.lid];
+    const creators = clean(me);
+    const voters = clean(msg.key.fromMe
+        ? me
+        : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt]);
+
+    // WhatsApp may use phone-number or LID ids, so try each pair
+    for (const pollCreatorJid of creators) {
+        for (const voterJid of voters) {
+            try {
+                const vote = decryptPollVote(update.vote, {
+                    pollCreatorJid,
+                    pollMsgId: pollId,
+                    pollEncKey: poll.secret,
+                    voterJid,
+                });
+                const picked = vote.selectedOptions?.[0];
+                if (!picked) return "";
+                const hash = Buffer.from(picked).toString("hex");
+                const hit = poll.options.find((o) => crypto.createHash("sha256").update(o.text).digest("hex") === hash);
+                return hit?.id || "";
+            } catch {}
+        }
+    }
+    console.log("[BUTTONS] Poll vote decrypt failed");
+    return "";
+}
 
 const TOGGLES = [
     ["autostatusview", "StatusView"],
@@ -104,7 +173,7 @@ function menuSections() {
     return [
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
-            row("menu4", "Tap menu"), row("buttons", "Menu buttons"),
+            row("menu4", "Tap menu"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
@@ -128,18 +197,6 @@ function menuSections() {
 }
 
 const buttonJs = {
-    buildButtons(items = []) {
-        return items.slice(0, 10).map((item, idx) => ({
-            name: "quick_reply",
-            buttonParamsJson: JSON.stringify({ display_text: item.text, id: item.id || `btn_${idx + 1}` }),
-        }));
-    },
-    buildList(title = "📋 Commands Open Kara") {
-        return {
-            name: "single_select",
-            buttonParamsJson: JSON.stringify({ title, sections: menuSections() }),
-        };
-    },
     buildSettingsButtons(cur = settings) {
         return [
             ...TOGGLES.map(([key, label]) => ({
@@ -152,69 +209,13 @@ const buttonJs = {
             },
         ];
     },
-    buildMenuButtons() {
-        return [
-            { id: "cmd_menu", text: "✦ Menu V1" },
-            { id: "cmd_menu2", text: "📖 Menu V2" },
-            { id: "cmd_menu3", text: "📋 Menu V3" },
-            { id: "cmd_menu4", text: "⚡ Menu V4" },
-        ];
-    },
-    async sendInteractive(sock, jid, quoted, { text, imageUrl, footer, nativeButtons }) {
-        let header = { hasMediaAttachment: false };
-        if (imageUrl) {
-            try {
-                const media = await prepareWAMessageMedia({ image: { url: imageUrl } }, { upload: sock.waUploadToServer });
-                if (media?.imageMessage) {
-                    header = { hasMediaAttachment: true, imageMessage: media.imageMessage };
-                }
-            } catch (err) {
-                console.log("[BUTTONS] Image media prep failed:", err?.message || err);
-            }
-        }
-        const waMsg = generateWAMessageFromContent(
-            jid,
-            {
-                interactiveMessage: {
-                    header,
-                    body: { text },
-                    footer: { text: footer },
-                    nativeFlowMessage: { buttons: nativeButtons },
-                },
-            },
-            { userJid: sock.user?.id, ...(quoted ? { quoted } : {}) }
-        );
-        const additionalNodes = [
-            {
-                tag: "biz",
-                attrs: {},
-                content: [{
-                    tag: "interactive",
-                    attrs: { type: "native_flow", v: "1" },
-                    content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }],
-                }],
-            },
-        ];
-        if (!jid.endsWith("@g.us")) additionalNodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
-        await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id, additionalNodes });
-        return waMsg;
-    },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
-        const nativeButtons = [...(list ? [this.buildList()] : []), ...this.buildButtons(buttons)];
-
-        if (settings.buttons && nativeButtons.length > 0) {
-            try {
-                return await this.sendInteractive(sock, jid, quoted, { text, imageUrl, footer: foot, nativeButtons });
-            } catch (err) {
-                console.log("[BUTTONS] Interactive fallback to standard msg:", err?.message || err);
-            }
-        }
-
-        const options = [
-            ...(list ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title }))) : []),
-            ...(list ? [] : buttons),
-        ];
+        const options = settings.buttons
+            ? []
+            : list
+                ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
+                : buttons;
         const numbered = options.length
             ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
             : `${text}\n\n_${foot}_`;
@@ -231,6 +232,13 @@ const buttonJs = {
         if (sent?.key?.id && options.length) {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
+        }
+        if (settings.buttons && (list || buttons.length)) {
+            try {
+                await sendPollButtons(sock, jid, list ? menuButtons() : buttons);
+            } catch (err) {
+                console.log("[BUTTONS] Poll send failed:", err?.message || err);
+            }
         }
         return sent;
     },
@@ -643,7 +651,7 @@ function buildMenu() {
         `🔗 Sessions: ${extraSockets.size}`,
         `━━━━━━━━━━━━━━━━`,
         ``,
-        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "buttons", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
+        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
         ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
         ...section("🎵 MEDIA", ["play", "song", "mp3", "image", "pair"].map((c) => p + c)),
         ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
@@ -656,7 +664,6 @@ function buildMenu2() {
     const up = formatUptime(Date.now() - startTime);
     const items = [
         ["menu / menu2 / menu3 / menu4", "Command menus"],
-        ["buttons", "Button panel"],
         ["settings", "Live ON/OFF buttons"],
         ["ping / ping2", "Latency & RAM"],
         ["mode public|private", "Access mode"],
@@ -705,7 +712,7 @@ function buildMenu3(userName) {
         `*Users:* ${knownUsers.size}`,
         ``,
         `*GENERAL*`,
-        menuGrid(["menu", "menu2", "menu3", "menu4", "buttons"]),
+        menuGrid(["menu", "menu2", "menu3", "menu4"]),
         `*SETTINGS*`,
         menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
         `*SYSTEM*`,
@@ -811,7 +818,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
         if (!Array.isArray(messages) || messages.length === 0) return;
 
-        for (const msg of messages) {
+        for (let msg of messages) {
             if (!msg?.message) continue;
 
             const remoteJid = msg.key.remoteJid || "";
@@ -826,6 +833,14 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
 
             if (type !== "notify") continue;
+
+            // Poll tap = button click: treat it like a typed command
+            const isTap = Boolean(msg.message.pollUpdateMessage);
+            if (isTap) {
+                const id = readPollTap(sock, msg);
+                if (!id) continue;
+                msg = { key: msg.key, pushName: msg.pushName, message: { conversation: id } };
+            }
 
             const senderJid = normalizeJid(msg.key.fromMe ? sock.user?.id : (msg.key.participant || remoteJid));
             let rawBody = extractText(msg);
@@ -875,7 +890,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
 
             // 2) Auto React
-            if (settings.autoreact && !msg.key.fromMe) {
+            if (settings.autoreact && !msg.key.fromMe && !isTap) {
                 const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
                 sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
             }
@@ -1049,20 +1064,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     settings.buttons = stateArg === "on";
                     saveSettings(settings);
                     await reply(`✅ Buttons *${stateArg.toUpperCase()}*`);
+                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons());
                     break;
                 }
 
                 case "status": {
                     await reply("📸 Status la reply karun *send*, *sent* kiva *give* pathva.");
-                    break;
-                }
-
-                case "button":
-                case "buttons": {
-                    await buttonJs.send(sock, remoteJid, msg, {
-                        text: `🔘 *${CONFIG.BOT_NAME} BUTTONS*\nMenu select kara:`,
-                        buttons: buttonJs.buildMenuButtons(),
-                    });
                     break;
                 }
 
