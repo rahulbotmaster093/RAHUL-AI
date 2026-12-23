@@ -55,7 +55,7 @@ const DEFAULT_SETTINGS = {
     autobgm: false,
     menuStyle: 1,
     menuSize: "default",
-    buttons: true,
+    buttons: false, // Prevents double menu (image/text menu + separate poll) by default
 };
 
 const AUTO_REACT_EMOJIS = ["😂", "😀", "😅", "😃", "🌹", "🌷", "💮", "🌸", "❤️", "💯", "💥"];
@@ -172,7 +172,7 @@ let keepAliveTimer = null;
 let activeSock = null;
 let startupSentGlobal = false;
 const viewedStatusIds = new Set();
-// 440 = same session dusrikade connect jhali (connection replaced)
+const processedMsgIds = new Set();
 const CONFLICT_CODE = 440;
 let conflictCount = 0;
 let openedAt = 0;
@@ -185,7 +185,6 @@ const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessio
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
 const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmode on)
 
-// Each menu page has its own tap buttons (WhatsApp poll: max 12 options)
 function menuButtons(page = 1) {
     const p = CONFIG.PREFIX;
     const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${p}${c}` });
@@ -217,7 +216,6 @@ function menuButtons(page = 1) {
 
 async function sendPollButtons(sock, jid, options, title = "") {
     const list = options.slice(0, 12);
-    // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
         poll: { name: title || `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
@@ -230,7 +228,6 @@ async function sendPollButtons(sock, jid, options, title = "") {
     return sent;
 }
 
-// Returns the command id of the tapped option, or "" if it is not our poll
 function readPollTap(sock, msg) {
     const update = msg.message?.pollUpdateMessage;
     const pollId = update?.pollCreationMessageKey?.id;
@@ -244,7 +241,6 @@ function readPollTap(sock, msg) {
         ? me
         : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt]);
 
-    // WhatsApp may use phone-number or LID ids, so try each pair
     for (const pollCreatorJid of creators) {
         for (const voterJid of voters) {
             try {
@@ -292,9 +288,10 @@ function menuSections() {
             row("mode public", "Sarvansathi"), row("mode private", "Fakt owner"),
             row("btnmode off", "Buttons band, number menu"),
         ] },
-        { title: "MEDIA", rows: [
+        { title: "MEDIA & TOOLS", rows: [
             row("play", "Song search"), row("song", "Song search"), row("audiomack", "Audiomack audio"),
-            row("songinfo", "Song details"), row("mp3", "Video to MP3"), row("image", "AI image"), row("pair", "Pairing code"),
+            row("songinfo", "Song details"), row("mp3", "Video to MP3"), row("image", "AI image"),
+            row("calc", "Math calculator"), row("shorten", "URL info/check"), row("pair", "Pairing code"),
         ] },
         { title: "API & CUSTOM", rows: [
             row("apis", "List APIs"), row("setapi", "Switch/add API"), row("delapi", "Delete API"),
@@ -330,36 +327,31 @@ const buttonJs = {
             ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
             : buttons;
 
-        // Keep original menu layout clean without duplicating poll title inside caption
         const fullCaption = [
             text || "",
             !settings.buttons && options.length
-                ? `*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
+                ? `*Ya message la reply karun number pathva:*\n${options.slice(0, 15).map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
                 : "",
             `_${foot}_`,
         ].filter(Boolean).join("\n\n");
 
         const opts = quoted ? { quoted } : undefined;
         let sent;
-        if (imageUrl) {
-            try {
-                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: fullCaption }, opts);
-            } catch (err) {
-                console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
-            }
-        }
-        if (!sent) {
-            sent = await sock.sendMessage(jid, { text: fullCaption }, opts);
-        }
 
-        if (settings.buttons && (list || buttons.length)) {
+        // If buttons mode is explicitly ON for poll-only calls (text === ""), send poll only.
+        if (settings.buttons && !text && (list || buttons.length)) {
             const heading = title || `${CONFIG.BOT_NAME} Quick Actions`;
-            if (heading.length <= 255) {
+            sent = await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading.slice(0, 255));
+        } else {
+            if (imageUrl) {
                 try {
-                    await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading);
+                    sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: fullCaption }, opts);
                 } catch (err) {
-                    console.log("[BUTTONS] Poll send failed:", err?.message || err);
+                    console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
                 }
+            }
+            if (!sent) {
+                sent = await sock.sendMessage(jid, { text: fullCaption }, opts);
             }
         }
 
@@ -382,7 +374,7 @@ function getStartupKey(ownerJid) {
 function claimStartupMessageSlot(ownerJid) {
     if (!ownerJid || startupSentGlobal) return false;
     const key = getStartupKey(ownerJid);
-    startupSentGlobal = true; // atomic in-memory claim per process boot
+    startupSentGlobal = true;
 
     try {
         ensureDir(path.dirname(CONFIG.STARTUP_LOCK_FILE));
@@ -525,6 +517,18 @@ function formatUptime(ms) {
     const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
     return `${h}h ${m}m ${s}s`;
+}
+
+function safeEvalMath(expr = "") {
+    const clean = String(expr).replace(/[^0-9+\-*/().%\s]/g, "").trim();
+    if (!clean) return null;
+    try {
+        const fn = new Function(`"use strict"; return (${clean});`);
+        const val = fn();
+        return typeof val === "number" && Number.isFinite(val) ? val : null;
+    } catch {
+        return null;
+    }
 }
 
 function convertVideoToMp3(inputBuffer) {
@@ -1075,7 +1079,6 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
-// Disabled: WhatsApp marks unofficial botForwardedMessage/richResponseMessage as unverified media.
 async function sendTableMenu(_sock, _jid, _userName) {
     return false;
 }
@@ -1093,7 +1096,7 @@ function buildMenu() {
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "alive", "uptime", "owner", "sessions"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA", cmds(["play", "song", "audiomack", "songinfo", "mp3", "image", "pair"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "audiomack", "songinfo", "mp3", "image", "calc", "shorten", "pair"])),
         box("🔌 API & CMD", cmds(["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
@@ -1131,12 +1134,14 @@ function buildMenu2() {
             ["listcmd", "Show custom commands"],
             ["realod", "Reload config & cmds"],
         ]),
-        guide("MEDIA & CONNECT", [
+        guide("MEDIA, TOOLS & CONNECT", [
             ["play / song <q|url>", "Search & play music"],
             ["audiomack <url>", "Audiomack audio download"],
             ["songinfo <q>", "Song details"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
+            ["calc <expr>", "Math calculator"],
+            ["shorten <url>", "URL headers/status check"],
             ["pair <num>", "Pairing code"],
             ["connect <SID>", "Multi-session connect"],
         ]),
@@ -1157,7 +1162,7 @@ function buildMenu3(userName) {
         box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
         box("API & CMD", ["apis • setapi • delapi • setkey • apikey • apitest", "addcmd • delcmd • listcmd • realod"]),
         box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH", ["play • song • audiomack • songinfo • image"]),
+        box("SEARCH & TOOLS", ["play • song • audiomack • songinfo • image • calc • shorten"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
@@ -1176,7 +1181,6 @@ function buildMenu4() {
     ].join("\n\n");
 }
 
-// Short headings for the button menus (max 255 characters)
 function menuTitle(page) {
     const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
     return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
@@ -1279,6 +1283,17 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
         for (let msg of messages) {
             if (!msg?.message) continue;
+
+            const msgId = msg.key?.id;
+            if (msgId) {
+                const dedupKey = `${isExtra ? "ex" : "pr"}:${msg.key.remoteJid || ""}:${msgId}:${msg.message.pollUpdateMessage ? "poll" : "msg"}`;
+                if (processedMsgIds.has(dedupKey)) continue;
+                processedMsgIds.add(dedupKey);
+                if (processedMsgIds.size > 5000) {
+                    const first = processedMsgIds.values().next().value;
+                    processedMsgIds.delete(first);
+                }
+            }
 
             const remoteJid = msg.key.remoteJid || "";
             const isStatus = remoteJid === "status@broadcast";
@@ -1456,6 +1471,26 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             switch (cmd) {
+                case "calc": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}calc 125 * 4 + 10`);
+                    const res = safeEvalMath(query);
+                    if (res === null) return reply("❌ Invalid math expression.");
+                    await reply(`🧮 *CALC*\n• Expr: \`${query}\`\n• Result: *${res}*`);
+                    break;
+                }
+
+                case "shorten": {
+                    const targetUrl = extractFirstUrl(query);
+                    if (!targetUrl) return reply(`Usage: ${CONFIG.PREFIX}shorten https://example.com`);
+                    try {
+                        const r = await fetch(targetUrl, { redirect: "follow" });
+                        await reply(`🔗 *URL CHECK*\n• Final URL: ${r.url}\n• Status: *${r.status}*`);
+                    } catch (err) {
+                        await reply(`❌ URL check failed: ${err?.message || "error"}`);
+                    }
+                    break;
+                }
+
                 case "apis": {
                     const entries = Object.entries(apiConfig.apis || {});
                     const listText = entries.length
