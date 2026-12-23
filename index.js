@@ -273,15 +273,15 @@ async function markStatusViewed(sock, msg) {
 }
 
 // ===================== SESSION LOADER (ENV-BACKED) =====================
-async function hydrateSessionFromEnv() {
+async function hydrateSessionFromSessionId(sessionId, force = false) {
     ensureDir(CONFIG.AUTH_DIR);
     const credsPath = path.join(CONFIG.AUTH_DIR, "creds.json");
-    if (fs.existsSync(credsPath)) return;
+    if (!force && fs.existsSync(credsPath)) return true;
 
-    const sid = CONFIG.SESSION_ID;
+    const sid = String(sessionId || "").trim();
     const prefix = ["RAHUL", "AI"].join("-") + "~";
     const shortPrefix = ["RAHUL", "AI", "S"].join("-") + "~";
-    if (!sid || !sid.startsWith(prefix)) return;
+    if (!sid || !sid.startsWith(prefix)) return false;
 
     if (sid.startsWith(shortPrefix)) {
         const token = sid.slice(shortPrefix.length).trim();
@@ -293,29 +293,81 @@ async function hydrateSessionFromEnv() {
                     const raw = zlib.inflateRawSync(Buffer.from(json.data, "base64url"));
                     fs.writeFileSync(credsPath, raw);
                     console.log("[SESSION] Hydrated from short session token.");
+                    return true;
                 }
             }
         } catch (err) {
             console.log("[SESSION] Short session hydrate failed:", err?.message || err);
         }
-        return;
+        return false;
     }
 
     const payload = sid.slice(prefix.length).trim();
-    if (!payload.includes("#")) return;
+    if (!payload.includes("#")) return false;
 
     try {
         const megaMod = await import("megajs");
         const File = megaMod.File || megaMod.default?.File;
-        if (!File) return;
+        if (!File) return false;
         const file = File.fromURL(`https://mega.nz/file/${payload}`);
         await file.loadAttributes();
         const buf = await file.downloadBuffer();
         fs.writeFileSync(credsPath, buf);
         console.log("[SESSION] Hydrated creds.json from MEGA.");
+        return true;
     } catch (err) {
         console.log("[SESSION] MEGA hydrate skipped/failed:", err?.message || err);
+        return false;
     }
+}
+
+async function hydrateSessionFromEnv() {
+    return hydrateSessionFromSessionId(CONFIG.SESSION_ID, false);
+}
+
+// ===================== DIRECT WHATSAPP AUTO-CONNECT =====================
+async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
+    const cleanSid = String(rawSessionId || "").trim();
+    if (!cleanSid) {
+        return sock.sendMessage(remoteJid, {
+            text: "❌ Session ID empty aahe. Use:\n`rahulaiconnect=RAHUL-AI~...`",
+        }, { quoted: msg });
+    }
+
+    await sock.sendMessage(remoteJid, {
+        text: `⚡ *${CONFIG.BOT_NAME} AUTO CONNECT*\nSession apply hotoy, thamb...`,
+    }, { quoted: msg });
+
+    CONFIG.SESSION_ID = cleanSid;
+    process.env.SESSION_ID = cleanSid;
+    startupSentGlobal = false;
+
+    try {
+        fs.rmSync(CONFIG.AUTH_DIR, { recursive: true, force: true });
+    } catch {}
+
+    const ok = await hydrateSessionFromSessionId(cleanSid, true);
+    if (!ok) {
+        return sock.sendMessage(remoteJid, {
+            text: "❌ Session hydrate nahi zala. `RAHUL-AI~...` format check kara.",
+        }, { quoted: msg });
+    }
+
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    isStarting = false;
+    isConnected = false;
+    reconnectAttempts = 0;
+
+    await sock.sendMessage(remoteJid, {
+        text: `✅ *${CONFIG.BOT_NAME} CONNECTED*\nBot lagech navin session sobat connect hotoy!`,
+    }, { quoted: msg });
+
+    startBot().catch((err) => {
+        console.log("[CONNECT] Error:", err?.message || err);
+    });
 }
 
 // ===================== 100 UNIQUE MENU STYLES =====================
@@ -610,6 +662,16 @@ async function startBot() {
                     sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
                 }
 
+                // 2b) Direct WhatsApp Auto-Connect: rahulaiconnect=<SESSION_ID>
+                const directConnectMatch = body.match(/^rahulaiconnect\s*=\s*(.+)$/i);
+                if (directConnectMatch) {
+                    const botJid = normalizeJid(sock.user?.id || "");
+                    const isOwner = msg.key.fromMe || senderJid === botJid;
+                    if (settings.mode === "private" && !isOwner) continue;
+                    await connectWithSessionId(sock, remoteJid, msg, directConnectMatch[1]);
+                    continue;
+                }
+
                 // 3) Status Reply Media Sender ("send", "sent", "give" -> Video/Image + MP3, NO caption)
                 const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
                 const isReplyToStatus =
@@ -697,6 +759,14 @@ async function startBot() {
                 const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
                 switch (cmd) {
+                    case "connect": {
+                        if (!query) {
+                            return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
+                        }
+                        await connectWithSessionId(sock, remoteJid, msg, query);
+                        break;
+                    }
+
                     case "menu": {
                         const text = buildMenuByStyle(settings.menuStyle);
                         if (settings.menuSize === "small") {
