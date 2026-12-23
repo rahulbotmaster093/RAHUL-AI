@@ -94,17 +94,14 @@ const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmo
 function menuButtons() {
     const p = CONFIG.PREFIX;
     return [
-        { id: `${p}menu`, text: "✦ Menu V1" },
-        { id: `${p}menu2`, text: "📖 Menu V2" },
-        { id: `${p}menu3`, text: "📋 Menu V3" },
-        { id: `${p}menu4`, text: "⚡ Menu V4" },
+        { id: `${p}menu`, text: "🏠 Main Menu" },
+        { id: `${p}menu2`, text: "📖 Command Guide" },
+        { id: `${p}menu3`, text: "🗂️ Categories" },
+        { id: `${p}menu4`, text: "⚡ Quick Menu" },
         { id: `${p}settings`, text: "⚙️ Settings" },
-        { id: `${p}ping`, text: "🏓 Ping" },
-        { id: `${p}ping2`, text: "🛰️ Ping2" },
-        { id: `${p}status`, text: "📸 Status Help" },
-        { id: `${p}mode public`, text: "🌍 Public Mode" },
-        { id: `${p}mode private`, text: "🔒 Private Mode" },
-        { id: `${p}btnmode off`, text: "🔢 Number Menu" },
+        { id: `${p}ping`, text: "🏓 Speed Test" },
+        { id: `${p}ping2`, text: "🛰️ System Info" },
+        { id: `${p}status`, text: "📸 Status Saver" },
     ];
 }
 
@@ -113,7 +110,7 @@ async function sendPollButtons(sock, jid, options) {
     // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
-        poll: { name: `👇 ${CONFIG.BOT_NAME} - Button tap kara`, values: list.map((o) => o.text), selectableCount: 1 },
+        poll: { name: `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
     });
     const secret = sent?.message?.messageContextInfo?.messageSecret;
     if (sent?.key?.id && secret) {
@@ -160,11 +157,11 @@ function readPollTap(sock, msg) {
 }
 
 const TOGGLES = [
-    ["autostatusview", "StatusView"],
-    ["autodl", "AutoDL"],
-    ["autoreact", "AutoReact"],
-    ["alwaysonline", "AlwaysOnline"],
-    ["autobgm", "AutoBGM"],
+    ["autostatusview", "👀 StatusView"],
+    ["autodl", "📥 AutoDL"],
+    ["autoreact", "😍 AutoReact"],
+    ["alwaysonline", "🟢 AlwaysOnline"],
+    ["autobgm", "🎵 AutoBGM"],
 ];
 
 function menuSections() {
@@ -207,6 +204,7 @@ const buttonJs = {
                 id: `${CONFIG.PREFIX}mode ${cur.mode === "public" ? "private" : "public"}`,
                 text: `Mode: ${cur.mode.toUpperCase()}`,
             },
+            { id: `${CONFIG.PREFIX}btnmode off`, text: "🔢 Number Menu" },
         ];
     },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
@@ -630,120 +628,107 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
 // ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & .menu4) =====================
 const knownUsers = new Set();
 
-function menuGrid(items) {
-    const rows = [];
-    for (let i = 0; i < items.length; i += 2) {
-        rows.push(`${items[i].padEnd(16)}${items[i + 1] || ""}`.trimEnd());
-    }
-    return "```\n" + rows.join("\n") + "\n```";
+function box(title, lines) {
+    return [`╭───❖ *${title}*`, ...lines.map((l) => `│ ${l}`), `╰──────────────❖`].join("\n");
+}
+
+function banner(subtitle) {
+    return `╔══════════════════╗\n      ⚡ *${CONFIG.BOT_NAME}* ⚡\n╚══════════════════╝\n_${subtitle}_`;
+}
+
+function cmds(list) {
+    return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
 function buildMenu() {
-    const p = CONFIG.PREFIX;
-    const up = formatUptime(Date.now() - startTime);
-    const section = (title, items) => [`*${title}*`, ...items.map((c) => `  ▸ ${c}`), ``];
     return [
-        `✨ *${CONFIG.BOT_NAME}* ✨`,
-        `━━━━━━━━━━━━━━━━`,
-        `👤 ${CONFIG.OWNER_NAME}`,
-        `⏱ ${up}`,
-        `📶 ${settings.mode.toUpperCase()}`,
-        `🔗 Sessions: ${extraSockets.size}`,
-        `━━━━━━━━━━━━━━━━`,
-        ``,
-        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
-        ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
-        ...section("🎵 MEDIA", ["play", "song", "mp3", "image", "pair"].map((c) => p + c)),
-        ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
-        ...section("📸 STATUS REPLY", ["send", "sent", "give"]),
-    ].join("\n").trim();
+        banner("Main Menu"),
+        box("BOT INFO", [
+            `👑 Owner : ${CONFIG.OWNER_NAME}`,
+            `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
+            `📶 Mode : ${settings.mode.toUpperCase()}`,
+            `🔗 Sessions : ${extraSockets.size}`,
+        ]),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"])),
+        box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
+        box("🎵 MEDIA", cmds(["play", "song", "mp3", "image", "pair"])),
+        box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
+        box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
+    ].join("\n\n");
 }
 
 function buildMenu2() {
     const p = CONFIG.PREFIX;
-    const up = formatUptime(Date.now() - startTime);
-    const items = [
-        ["menu / menu2 / menu3 / menu4", "Command menus"],
-        ["settings", "Live ON/OFF buttons"],
-        ["ping / ping2", "Latency & RAM"],
-        ["mode public|private", "Access mode"],
-        ["btnmode on|off", "Buttons or numbers"],
-        ["autostatusview on|off", "Auto view"],
-        ["alwaysonline on|off", "Keep online"],
-        ["autodl on|off", "Chat downloader"],
-        ["autoreact on|off", "Auto reactions"],
-        ["autobgm on|off", "Auto BGM"],
-        ["play / song <q>", "Search music"],
-        ["mp3", "Video to MP3"],
-        ["image <prompt>", "AI image"],
-        ["pair <num>", "Pairing code"],
-        ["connect <SID>", "Multi-session connect"],
-    ];
+    const guide = (title, items) => box(title, items.map(([c, d]) => `*${p}${c}*\n│    ↳ _${d}_`));
     return [
-        `✦ *${CONFIG.BOT_NAME} COMMAND DECK*`,
-        `⏱ ${up} · Prefix: ${p}`,
-        ``,
-        ...items.map(([c, d]) => `◆ *${p}${c}*\n     _${d}_`),
-    ].join("\n");
-}
-
-function buildMenu4() {
-    return [
-        `⚡ *${CONFIG.BOT_NAME} TAP MENU* ⚡`,
-        ``,
-        `Hello 👋`,
-        `Khalcha button tap kara ani`,
-        `command select kara.`,
-        ``,
-        `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`,
-    ].join("\n");
+        banner("Command Guide"),
+        guide("GENERAL", [
+            ["menu / menu2 / menu3 / menu4", "Command menus"],
+            ["settings", "Live ON/OFF buttons"],
+            ["ping / ping2", "Latency & RAM"],
+            ["mode public|private", "Access mode"],
+            ["btnmode on|off", "Buttons or numbers"],
+        ]),
+        guide("AUTOMATION", [
+            ["autostatusview on|off", "Auto view"],
+            ["alwaysonline on|off", "Keep online"],
+            ["autodl on|off", "Chat downloader"],
+            ["autoreact on|off", "Auto reactions"],
+            ["autobgm on|off", "Auto BGM"],
+        ]),
+        guide("MEDIA & CONNECT", [
+            ["play / song <q>", "Search music"],
+            ["mp3", "Video to MP3"],
+            ["image <prompt>", "AI image"],
+            ["pair <num>", "Pairing code"],
+            ["connect <SID>", "Multi-session connect"],
+        ]),
+    ].join("\n\n");
 }
 
 function buildMenu3(userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
-    const platform = os.platform() === "linux" ? "Linux" : os.platform();
     return [
-        `# *${CONFIG.BOT_NAME}*`,
-        `_v2 · ${settings.mode} mode · ${platform}_`,
-        ``,
-        `*Owner:* ${CONFIG.OWNER_NAME}`,
-        `*User:* ${userName}`,
-        `*Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
-        `*Users:* ${knownUsers.size}`,
-        ``,
-        `*GENERAL*`,
-        menuGrid(["menu", "menu2", "menu3", "menu4"]),
-        `*SETTINGS*`,
-        menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
-        `*SYSTEM*`,
-        menuGrid(["ping", "ping2"]),
-        `*SEARCH*`,
-        menuGrid(["play", "song", "image"]),
-        `*EDIT*`,
-        menuGrid(["mp3"]),
-        `*CONNECT*`,
-        menuGrid(["pair", "connect", "rahulaiconnect="]),
-        `*STATUS*`,
-        menuGrid(["send", "sent", "give"]),
-        `_Prefix: ${CONFIG.PREFIX} · send/sent/give status la reply kara (prefix nako)._`,
-    ].join("\n");
+        banner("Categories"),
+        box("DASHBOARD", [
+            `🙋 User : ${userName}`,
+            `👑 Owner : ${CONFIG.OWNER_NAME}`,
+            `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
+            `👥 Users : ${knownUsers.size}`,
+        ]),
+        box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
+        box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
+        box("SYSTEM", ["ping • ping2"]),
+        box("SEARCH", ["play • song • image"]),
+        box("EDIT", ["mp3"]),
+        box("CONNECT", ["pair • connect", "rahulaiconnect="]),
+        box("STATUS", ["send • sent • give"]),
+        `_Prefix: ${CONFIG.PREFIX} · send/sent/give la prefix nako._`,
+    ].join("\n\n");
+}
+
+function buildMenu4() {
+    return [
+        banner("Quick Menu"),
+        box("HELLO 👋", [
+            "Khalcha button tap kara",
+            "ani command chalva.",
+            `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`,
+        ]),
+    ].join("\n\n");
 }
 
 function buildSettingsText() {
-    const flag = (v) => (v ? "ON ✅" : "OFF ❌");
+    const flag = (v) => (v ? "🟢 ON" : "🔴 OFF");
     return [
-        `⚙️ *${CONFIG.BOT_NAME} LIVE SETTINGS*`,
-        `━━━━━━━━━━━━━━━━━━`,
-        `• Mode: *${settings.mode.toUpperCase()}*`,
-        `• Extra Sessions: *${extraSockets.size}*`,
-        `• AutoStatusView: *${flag(settings.autostatusview)}*`,
-        `• AlwaysOnline: *${flag(settings.alwaysonline)}*`,
-        `• AutoDL: *${flag(settings.autodl)}*`,
-        `• AutoReact: *${flag(settings.autoreact)}*`,
-        `• AutoBGM: *${flag(settings.autobgm)}*`,
-        `━━━━━━━━━━━━━━━━━━`,
-        `Tap buttons below to toggle ON/OFF.`,
-    ].join("\n");
+        banner("Live Settings"),
+        box("STATUS", [
+            `📶 Mode : *${settings.mode.toUpperCase()}*`,
+            `🔗 Sessions : *${extraSockets.size}*`,
+        ]),
+        box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
+        `👇 _ON/OFF sathi khali tap kara_`,
+    ].join("\n\n");
 }
 
 // ===================== AUTODL HELPER =====================
