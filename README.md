@@ -107,7 +107,7 @@ PREFIX=.
 ```
 
 > [!WARNING]
-> तुमचा `SESSION_ID` कोणालाही share करू नका.
+>Do not share your SESSION_ID with anyone. 
 
 <div align="center">
 
