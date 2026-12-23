@@ -31,6 +31,8 @@ const CONFIG = {
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
+    API_CONFIG_FILE: path.join(os.tmpdir(), "rahul-ai-apis.json"),
+    CUSTOM_CMDS_FILE: path.join(os.tmpdir(), "rahul-ai-custom-cmds.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
@@ -67,7 +69,71 @@ function saveSettings(nextSettings) {
     } catch {}
 }
 
+// ===================== API REGISTRY & CUSTOM COMMANDS =====================
+function buildDefaultApiConfig() {
+    const envApi = String(
+        process.env.API_BASE_URL ||
+        process.env.PAKIDEV_API_URL ||
+        process.env.API_URL ||
+        ""
+    ).trim().replace(/\/+$/, "");
+
+    const apis = {
+        pakidev: "https://api.pakidev.com/v1",
+    };
+    if (envApi && envApi !== apis.pakidev) {
+        apis.env = envApi;
+    }
+    return {
+        active: "pakidev",
+        apis,
+    };
+}
+
+function loadApiConfig() {
+    const fallback = buildDefaultApiConfig();
+    try {
+        if (fs.existsSync(CONFIG.API_CONFIG_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(CONFIG.API_CONFIG_FILE, "utf8"));
+            const mergedApis = {
+                ...fallback.apis,
+                ...(parsed?.apis && typeof parsed.apis === "object" ? parsed.apis : {}),
+            };
+            const active =
+                parsed?.active && mergedApis[parsed.active]
+                    ? parsed.active
+                    : fallback.active;
+            return { active, apis: mergedApis };
+        }
+    } catch {}
+    return fallback;
+}
+
+function saveApiConfig(nextConfig) {
+    try {
+        fs.writeFileSync(CONFIG.API_CONFIG_FILE, JSON.stringify(nextConfig, null, 2));
+    } catch {}
+}
+
+function loadCustomCommands() {
+    try {
+        if (fs.existsSync(CONFIG.CUSTOM_CMDS_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(CONFIG.CUSTOM_CMDS_FILE, "utf8"));
+            if (parsed && typeof parsed === "object") return parsed;
+        }
+    } catch {}
+    return {};
+}
+
+function saveCustomCommands(nextCmds) {
+    try {
+        fs.writeFileSync(CONFIG.CUSTOM_CMDS_FILE, JSON.stringify(nextCmds, null, 2));
+    } catch {}
+}
+
 let settings = loadSettings();
+let apiConfig = loadApiConfig();
+let customCommands = loadCustomCommands();
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
@@ -201,6 +267,10 @@ function menuSections() {
         { title: "MEDIA", rows: [
             row("play", "Song search"), row("song", "Song search"), row("mp3", "Video to MP3"),
             row("image", "AI image"), row("pair", "Pairing code"),
+        ] },
+        { title: "API & CUSTOM", rows: [
+            row("apis", "List APIs"), row("setapi", "Switch/add API"), row("apitest", "Test API"),
+            row("addcmd", "Add command"), row("listcmd", "List commands"), row("realod", "Reload config"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
@@ -336,6 +406,9 @@ function startHealthServer() {
                     owner: CONFIG.OWNER_NAME,
                     connected: isConnected,
                     extraSessions: extraSockets.size,
+                    activeApi: apiConfig.active,
+                    apiCount: Object.keys(apiConfig.apis || {}).length,
+                    customCmdCount: Object.keys(customCommands || {}).length,
                     reconnectAttempts,
                     uptimeSec: Math.floor((Date.now() - startTime) / 1000),
                 })
@@ -674,6 +747,7 @@ async function sendTableMenu(sock, jid, userName) {
         ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
         ["MEDIA", ["play", "song", "mp3", "image"]],
+        ["API & CMD", ["apis", "setapi", "apitest", "addcmd", "listcmd", "realod"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -748,10 +822,12 @@ function buildMenu() {
             `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔗 Sessions : ${extraSockets.size}`,
+            `🌐 API : ${apiConfig.active}`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
         box("🎵 MEDIA", cmds(["play", "song", "mp3", "image", "pair"])),
+        box("🔌 API & CMD", cmds(["apis", "setapi", "apitest", "addcmd", "listcmd", "realod"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -776,6 +852,14 @@ function buildMenu2() {
             ["autoreact on|off", "Auto reactions"],
             ["autobgm on|off", "Auto BGM"],
         ]),
+        guide("API & CUSTOM", [
+            ["apis", "Configured APIs list"],
+            ["setapi <name|url>", "Switch or add API"],
+            ["apitest [name|url]", "Test API latency"],
+            ["addcmd <name> <reply>", "Add custom command"],
+            ["listcmd", "Show custom commands"],
+            ["realod", "Reload config & cmds"],
+        ]),
         guide("MEDIA & CONNECT", [
             ["play / song <q>", "Search music"],
             ["mp3", "Video to MP3"],
@@ -798,6 +882,7 @@ function buildMenu3(userName) {
         ]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
         box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
+        box("API & CMD", ["apis • setapi • apitest", "addcmd • listcmd • realod"]),
         box("SYSTEM", ["ping • ping2"]),
         box("SEARCH", ["play • song • image"]),
         box("EDIT", ["mp3"]),
@@ -839,6 +924,7 @@ function buildSettingsText() {
         box("STATUS", [
             `📶 Mode : *${settings.mode.toUpperCase()}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
+            `🌐 Active API : *${apiConfig.active}*`,
         ]),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
         `👇 _ON/OFF sathi khali tap kara_`,
@@ -1096,6 +1182,123 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             switch (cmd) {
+                case "apis": {
+                    const entries = Object.entries(apiConfig.apis || {});
+                    const listText = entries.length
+                        ? entries.map(([k, v]) => `${k === apiConfig.active ? "✅" : "•"} *${k}*: ${v}`).join("\n")
+                        : "No APIs configured.";
+                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\n\n${listText}`);
+                    break;
+                }
+
+                case "setapi": {
+                    if (!query) {
+                        return reply(`Usage: ${CONFIG.PREFIX}setapi <name|url>  OR  ${CONFIG.PREFIX}setapi <name> <url>`);
+                    }
+                    const parts = query.split(/\s+/);
+                    const first = parts[0];
+                    const second = parts.slice(1).join(" ").trim();
+
+                    if (/^https?:\/\//i.test(first)) {
+                        const url = first.replace(/\/+$/, "");
+                        const name = second || "custom";
+                        apiConfig.apis[name] = url;
+                        apiConfig.active = name;
+                        saveApiConfig(apiConfig);
+                        return reply(`✅ Active API set to *${name}*:\n${url}`);
+                    }
+
+                    if (second && /^https?:\/\//i.test(second)) {
+                        const name = first.toLowerCase();
+                        const url = second.replace(/\/+$/, "");
+                        apiConfig.apis[name] = url;
+                        apiConfig.active = name;
+                        saveApiConfig(apiConfig);
+                        return reply(`✅ Added & switched to *${name}*:\n${url}`);
+                    }
+
+                    const key = first.toLowerCase();
+                    if (!apiConfig.apis[key]) {
+                        return reply(`❌ API *${key}* sapadla nahi. Use: ${CONFIG.PREFIX}setapi ${key} https://...`);
+                    }
+                    apiConfig.active = key;
+                    saveApiConfig(apiConfig);
+                    await reply(`✅ Active API switched to *${key}*:\n${apiConfig.apis[key]}`);
+                    break;
+                }
+
+                case "apitest": {
+                    const targetArg = query.trim();
+                    let label = apiConfig.active;
+                    let targetUrl = apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1";
+
+                    if (targetArg) {
+                        if (/^https?:\/\//i.test(targetArg)) {
+                            label = "custom";
+                            targetUrl = targetArg.replace(/\/+$/, "");
+                        } else if (apiConfig.apis?.[targetArg.toLowerCase()]) {
+                            label = targetArg.toLowerCase();
+                            targetUrl = apiConfig.apis[label];
+                        } else {
+                            return reply(`❌ Unknown API *${targetArg}*. Use ${CONFIG.PREFIX}apis`);
+                        }
+                    }
+
+                    const t0 = Date.now();
+                    try {
+                        const controller = new AbortController();
+                        const timer = setTimeout(() => controller.abort(), 10000);
+                        const r = await fetch(targetUrl, { signal: controller.signal }).finally(() => clearTimeout(timer));
+                        const ms = Date.now() - t0;
+                        await reply(
+                            `🧪 *API TEST*\n• Name: *${label}*\n• URL: ${targetUrl}\n• Status: *${r.status} ${r.statusText}*\n• Latency: *${ms}ms*`
+                        );
+                    } catch (err) {
+                        const ms = Date.now() - t0;
+                        await reply(
+                            `❌ *API TEST FAILED*\n• Name: *${label}*\n• URL: ${targetUrl}\n• Latency: *${ms}ms*\n• Error: ${err?.message || "timeout"}`
+                        );
+                    }
+                    break;
+                }
+
+                case "addcmd": {
+                    const name = (args[0] || "").toLowerCase().replace(/^\.+/, "");
+                    const payload = args.slice(1).join(" ").trim();
+                    if (!name || !payload) {
+                        return reply(`Usage: ${CONFIG.PREFIX}addcmd <name> <reply text or api:/path>`);
+                    }
+                    customCommands[name] = payload;
+                    saveCustomCommands(customCommands);
+                    await reply(`✅ Custom command added: *${CONFIG.PREFIX}${name}*`);
+                    break;
+                }
+
+                case "listcmd": {
+                    const keys = Object.keys(customCommands || {});
+                    if (!keys.length) {
+                        return reply(`📜 Custom commands kahich nahit. Add kara: ${CONFIG.PREFIX}addcmd <name> <text>`);
+                    }
+                    const lines = keys.map((k) => `• ${CONFIG.PREFIX}${k} → ${customCommands[k]}`);
+                    await reply(`📜 *Custom Commands (${keys.length})*\n\n${lines.join("\n")}`);
+                    break;
+                }
+
+                case "realod":
+                case "reload": {
+                    settings = loadSettings();
+                    apiConfig = loadApiConfig();
+                    customCommands = loadCustomCommands();
+                    CONFIG.SESSION_ID = String(process.env.SESSION_ID || CONFIG.SESSION_ID || "").trim();
+                    await reply(
+                        `🔄 *${CONFIG.BOT_NAME} RELOADED*\n` +
+                        `• Mode: *${settings.mode.toUpperCase()}*\n` +
+                        `• Active API: *${apiConfig.active}* (${Object.keys(apiConfig.apis).length})\n` +
+                        `• Custom Cmds: *${Object.keys(customCommands).length}*`
+                    );
+                    break;
+                }
+
                 case "connect": {
                     if (!query) {
                         return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
@@ -1227,6 +1430,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• RAM: ${mem} MB\n` +
                         `• Mode: ${settings.mode.toUpperCase()}\n` +
                         `• Extra Sessions: ${extraSockets.size}\n` +
+                        `• Active API: ${apiConfig.active}\n` +
                         `• Prefix: ${CONFIG.PREFIX}`
                     );
                     break;
@@ -1318,8 +1522,26 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
-                default:
+                default: {
+                    if (Object.prototype.hasOwnProperty.call(customCommands, cmd)) {
+                        const target = String(customCommands[cmd] || "");
+                        if (target.startsWith("api:")) {
+                            const subPath = target.slice(4);
+                            const base = (apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1").replace(/\/+$/, "");
+                            const fullUrl = `${base}${subPath.startsWith("/") ? "" : "/"}${subPath}${query ? (subPath.includes("?") ? "&" : "?") + "q=" + encodeURIComponent(query) : ""}`;
+                            try {
+                                const r = await fetch(fullUrl);
+                                const bodyText = await r.text();
+                                await reply(bodyText.slice(0, 3500) || `Empty response (${r.status})`);
+                            } catch (err) {
+                                await reply(`❌ Custom API cmd error: ${err?.message || "error"}`);
+                            }
+                        } else {
+                            await reply(target.replace(/\{query\}/g, query));
+                        }
+                    }
                     break;
+                }
             }
         }
     });
