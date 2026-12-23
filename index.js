@@ -31,7 +31,13 @@ const CONFIG = {
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
     YTS_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
-    YTDL_API_URL: "https://api-abztech.apps.mistral.run/download/ytdl?url=",
+    YTDL_API_URL: String(process.env.YTDL_API_URL || "https://api-abztech.apps.mistral.run/download/ytdl?url="),
+    YTAUDIO_FALLBACK_APIS: [
+        process.env.YTAUDIO_API_URL || "",
+        "https://api.siputzx.my.id/api/d/ytmp3?url=",
+        "https://api.ryzendesu.vip/api/downloader/ytmp3?url=",
+        "https://delirius-apiofc.vercel.app/download/ytmp3?url=",
+    ].filter(Boolean),
     TOURL_API_URL: "https://sam-cdn.zone.id/upload",
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
@@ -606,18 +612,36 @@ function collectMediaUrls(obj, out = []) {
     return out;
 }
 
+async function fetchJsonWithTimeout(url, opts = {}, ms = 12000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+        const r = await fetch(url, { ...opts, signal: ctrl.signal });
+        if (!r.ok) return null;
+        return await r.json().catch(() => null);
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function fetchAbzYtDownload(ytUrl) {
     const endpoint = `${CONFIG.YTDL_API_URL}${encodeURIComponent(ytUrl)}`;
-    let json = {};
-    try {
-        const r = await fetch(endpoint, { headers: { Accept: "application/json" } });
-        json = await r.json().catch(() => ({}));
-    } catch {}
+    let json = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } });
+    if (!json) {
+        json = await fetchJsonWithTimeout(CONFIG.YTDL_API_URL.split("?")[0], {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ url: ytUrl }),
+        });
+    }
+    json = json || {};
 
     const d = json?.data || json?.result || json || {};
     const allUrls = collectMediaUrls(d);
 
-    const audioUrl =
+    let audioUrl =
         d?.audio || d?.mp3 || d?.audioUrl || d?.audio_url || d?.download_audio ||
         (Array.isArray(d?.audios) ? d.audios[0]?.url : "") ||
         allUrls.find((u) => /(mp3|m4a|opus|audio|itag=140|mime=audio)/i.test(u)) || "";
@@ -629,6 +653,21 @@ async function fetchAbzYtDownload(ytUrl) {
             : "") ||
         allUrls.find((u) => /(mp4|video|googlevideo)/i.test(u)) || "";
 
+    if (!audioUrl) {
+        for (const base of CONFIG.YTAUDIO_FALLBACK_APIS) {
+            const fbUrl = base.includes("?")
+                ? `${base}${encodeURIComponent(ytUrl)}`
+                : `${base.replace(/\/+$/, "")}?url=${encodeURIComponent(ytUrl)}`;
+            const fbJson = await fetchJsonWithTimeout(fbUrl, { headers: { Accept: "application/json" } }, 10000);
+            const fd = fbJson?.data || fbJson?.result || fbJson || {};
+            const cand = fd?.url || fd?.mp3 || fd?.audio || fd?.download_url || fd?.download || "";
+            if (cand && /^https?:\/\//i.test(cand)) {
+                audioUrl = cand;
+                break;
+            }
+        }
+    }
+
     return {
         title: d?.title || json?.title || "YouTube Media",
         audioUrl,
@@ -637,35 +676,68 @@ async function fetchAbzYtDownload(ytUrl) {
     };
 }
 
+async function downloadBufferWithTimeout(url, ms = 25000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (!res.ok) return null;
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("text/html") || ct.includes("application/json")) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.length > 1024 ? { buf, mime: ct } : null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function sendPlayAudioWithFallback(sock, remoteJid, msg, top) {
     const dl = await fetchAbzYtDownload(top.url).catch(() => ({}));
 
+    // 1) Direct audio URL from primary or fallback APIs
     if (dl.audioUrl) {
-        try {
-            const res = await fetch(dl.audioUrl);
-            if (res.ok) {
-                const buf = Buffer.from(await res.arrayBuffer());
-                if (buf.length > 1024) {
-                    const mime = (res.headers.get("content-type") || "").includes("mp4") ? "audio/mp4" : "audio/mpeg";
-                    await sock.sendMessage(remoteJid, { audio: buf, mimetype: mime, ptt: false }, { quoted: msg });
+        const dlRes = await downloadBufferWithTimeout(dl.audioUrl);
+        if (dlRes) {
+            const mime = dlRes.mime.includes("mp4") || dlRes.mime.includes("m4a") ? "audio/mp4" : "audio/mpeg";
+            try {
+                await sock.sendMessage(remoteJid, { audio: dlRes.buf, mimetype: mime, ptt: false }, { quoted: msg });
+                return true;
+            } catch {
+                try {
+                    await sock.sendMessage(remoteJid, {
+                        document: dlRes.buf,
+                        mimetype: "audio/mpeg",
+                        fileName: `${(top.title || "song").slice(0, 50)}.mp3`,
+                    }, { quoted: msg });
                     return true;
-                }
+                } catch {}
             }
-        } catch {}
+        }
     }
 
+    // 2) Fallback: download video URL and convert to MP3 with ffmpeg
     if (dl.videoUrl) {
-        try {
-            const vRes = await fetch(dl.videoUrl);
-            if (vRes.ok) {
-                const vBuf = Buffer.from(await vRes.arrayBuffer());
-                const mp3Buf = await convertVideoToMp3(vBuf);
-                if (mp3Buf && mp3Buf.length > 1024) {
+        const vRes = await downloadBufferWithTimeout(dl.videoUrl, 35000);
+        if (vRes) {
+            const mp3Buf = await convertVideoToMp3(vRes.buf);
+            if (mp3Buf && mp3Buf.length > 1024) {
+                try {
                     await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
                     return true;
+                } catch {
+                    try {
+                        await sock.sendMessage(remoteJid, {
+                            document: mp3Buf,
+                            mimetype: "audio/mpeg",
+                            fileName: `${(top.title || "song").slice(0, 50)}.mp3`,
+                        }, { quoted: msg });
+                        return true;
+                    } catch {}
                 }
             }
-        } catch {}
+        }
     }
 
     return false;
@@ -1831,8 +1903,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
                         await sock.sendMessage(remoteJid, {
                             ...(top.thumbnail
-                                ? { image: { url: top.thumbnail }, caption: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream."}` }
-                                : { text: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream."}` }),
+                                ? { image: { url: top.thumbnail }, caption: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream (set YTAUDIO_API_URL env if needed)."}` }
+                                : { text: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream (set YTAUDIO_API_URL env if needed)."}` }),
                         }, { quoted: msg });
                     } catch {
                         await reply(`❌ Could not fetch *${query}* right now.`);
