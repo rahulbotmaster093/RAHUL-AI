@@ -16,6 +16,7 @@ import {
     downloadContentFromMessage,
     jidNormalizedUser,
     decryptPollVote,
+    proto,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -655,6 +656,90 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
+// ===================== TABLE MENU (rich response) =====================
+// Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
+async function sendTableMenu(sock, jid, userName) {
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const header = [
+        `# ${CONFIG.BOT_NAME}`,
+        `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()} · ${formatUptime(Date.now() - startTime)}_`,
+        ``,
+        `**Owner:** ${CONFIG.OWNER_NAME}`,
+        `**User:** ${userName}`,
+        `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `**Users:** ${knownUsers.size}`,
+    ].join("\n");
+    const groups = [
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
+        ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SYSTEM", ["ping", "ping2"]],
+        ["MEDIA", ["play", "song", "mp3", "image"]],
+        ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
+        ["STATUS REPLY", ["send", "sent", "give"]],
+    ];
+
+    const submessages = [{ messageType: 2, messageText: header }];
+    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
+    for (const [title, list] of groups) {
+        const rows = [[title, "", ""]];
+        for (let i = 0; i < list.length; i += 3) {
+            rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
+        }
+        submessages.push({
+            messageType: 4,
+            tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) },
+        });
+        primitives.push({
+            rows: rows.map((cells, i) => ({ is_header: i === 0, cells })),
+            __typename: "GenATableUXPrimitive",
+        });
+    }
+    const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
+    submessages.push({ messageType: 2, messageText: footer });
+    primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
+
+    const data = Buffer.from(JSON.stringify({
+        response_id: crypto.randomUUID(),
+        sections: primitives.map((primitive) => ({
+            view_model: { primitive, __typename: "GenAISingleLayoutViewModel" },
+        })),
+    }));
+    const content = {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        botForwardedMessage: {
+            message: {
+                richResponseMessage: {
+                    messageType: 1,
+                    submessages,
+                    unifiedResponse: { data },
+                    contextInfo: {
+                        isForwarded: true,
+                        forwardingScore: 1,
+                        forwardOrigin: 4,
+                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                    },
+                },
+            },
+        },
+    };
+
+    try {
+        // old Baileys versions silently drop unknown fields, so check before sending
+        const message = proto.Message.fromObject(content);
+        const check = proto.Message.decode(proto.Message.encode(message).finish());
+        if (!check.botForwardedMessage?.message?.richResponseMessage?.submessages?.length) {
+            console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
+            return false;
+        }
+        await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE } }).catch(() => {});
+        await sock.relayMessage(jid, message, {});
+        return true;
+    } catch (err) {
+        console.log("[TABLE] Send failed:", err?.message || err);
+        return false;
+    }
+}
+
 function buildMenu() {
     return [
         banner("Main Menu"),
@@ -1020,6 +1105,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu": {
+                    if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
@@ -1047,6 +1133,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu3": {
+                    if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
