@@ -518,6 +518,136 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        if (!res.ok) return null;
+        return await res.json();
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function pickAudioUrlFromPayload(data) {
+    if (!data || typeof data !== "object") return "";
+    const candidates = [
+        data.audio,
+        data.audioUrl,
+        data.mp3,
+        data.download,
+        data.downloadUrl,
+        data.url,
+        data.stream,
+        data.data?.audio,
+        data.data?.audioUrl,
+        data.data?.mp3,
+        data.data?.url,
+        data.result?.audio,
+        data.result?.mp3,
+        data.result?.url,
+    ];
+    for (const c of candidates) {
+        if (typeof c === "string" && /^https?:\/\//i.test(c) && !/youtube\.com\/watch|youtu\.be\//i.test(c)) {
+            return c;
+        }
+    }
+    if (Array.isArray(data.audioStreams)) {
+        const best = data.audioStreams.find((s) => typeof s?.url === "string" && /^https?:\/\//i.test(s.url));
+        if (best?.url) return best.url;
+    }
+    return "";
+}
+
+async function searchAndResolveSong(query) {
+    const activeBase = String(apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1").replace(/\/+$/, "");
+    const envSongApi = String(process.env.SONG_API_URL || process.env.AUDIO_API_URL || "").trim().replace(/\/+$/, "");
+
+    const candidateUrls = [
+        envSongApi ? `${envSongApi}?q=${encodeURIComponent(query)}` : "",
+        `${activeBase}/play?q=${encodeURIComponent(query)}`,
+        `${activeBase}/song?q=${encodeURIComponent(query)}`,
+        `${activeBase}/ytmp3?q=${encodeURIComponent(query)}`,
+        `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(query)}&filter=videos`,
+        `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`,
+    ].filter(Boolean);
+
+    let title = query;
+    let watchUrl = "";
+    let thumbnail = "";
+    let audioUrl = "";
+
+    for (const url of candidateUrls) {
+        const json = await fetchJsonWithTimeout(url, {}, 9000);
+        if (!json) continue;
+
+        const directAudio = pickAudioUrlFromPayload(json);
+        if (directAudio) {
+            audioUrl = directAudio;
+            title = json.title || json.data?.title || json.result?.title || title;
+            thumbnail = json.thumbnail || json.data?.thumbnail || json.result?.thumbnail || thumbnail;
+            break;
+        }
+
+        const list = Array.isArray(json.items)
+            ? json.items
+            : Array.isArray(json.results)
+            ? json.results
+            : Array.isArray(json.data)
+            ? json.data
+            : [];
+        const top = list[0];
+        if (top) {
+            title = top.title || title;
+            thumbnail = top.thumbnail || top.thumbnails?.[0]?.url || thumbnail;
+            const rawHref = top.url || top.href || "";
+            watchUrl = /^https?:\/\//i.test(rawHref)
+                ? rawHref
+                : rawHref
+                ? `https://www.youtube.com${rawHref.startsWith("/") ? "" : "/"}${rawHref}`
+                : "";
+            const streamCandidate = pickAudioUrlFromPayload(top);
+            if (streamCandidate) {
+                audioUrl = streamCandidate;
+                break;
+            }
+        }
+    }
+
+    if (!audioUrl && watchUrl) {
+        const cobaltJson = await fetchJsonWithTimeout(
+            "https://api.cobalt.tools/",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                },
+                body: JSON.stringify({ url: watchUrl, downloadMode: "audio", audioFormat: "mp3" }),
+            },
+            10000
+        );
+        audioUrl = pickAudioUrlFromPayload(cobaltJson);
+    }
+
+    if (!audioUrl && watchUrl) {
+        const videoIdMatch = watchUrl.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        if (videoIdMatch) {
+            const streamsJson = await fetchJsonWithTimeout(
+                `https://pipedapi.kavin.rocks/streams/${videoIdMatch[1]}`,
+                {},
+                9000
+            );
+            audioUrl = pickAudioUrlFromPayload(streamsJson);
+        }
+    }
+
+    return { title, watchUrl, thumbnail, audioUrl };
+}
+
 async function markStatusViewed(sock, msg) {
     const key = msg?.key;
     if (!key?.id) return;
@@ -1472,16 +1602,38 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
                     await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
                     try {
-                        const searchUrl = `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`;
-                        const r = await fetch(searchUrl);
-                        const j = await r.json().catch(() => ({}));
-                        const top = j?.results?.[0] || j?.data?.[0];
-                        if (!top?.url) {
-                            return reply(`🔎 Found query: *${query}* (Configure audio API for direct MP3 stream).`);
+                        const song = await searchAndResolveSong(query);
+                        if (song.audioUrl) {
+                            await reply(`⏳ Download ho raha hai... *${song.title}*`);
+                            try {
+                                await sock.sendMessage(remoteJid, {
+                                    audio: { url: song.audioUrl },
+                                    mimetype: "audio/mpeg",
+                                    ptt: false,
+                                }, { quoted: msg });
+                                break;
+                            } catch {
+                                const audioRes = await fetch(song.audioUrl);
+                                if (audioRes.ok) {
+                                    const audioBuf = Buffer.from(await audioRes.arrayBuffer());
+                                    await sock.sendMessage(remoteJid, {
+                                        audio: audioBuf,
+                                        mimetype: "audio/mpeg",
+                                        ptt: false,
+                                    }, { quoted: msg });
+                                    break;
+                                }
+                            }
                         }
-                        await sock.sendMessage(remoteJid, {
-                            text: `🎧 *${top.title || query}*\n🔗 ${top.url}`,
-                        }, { quoted: msg });
+
+                        if (song.watchUrl) {
+                            await sock.sendMessage(remoteJid, {
+                                ...(song.thumbnail ? { image: { url: song.thumbnail } } : {}),
+                                caption: `🎧 *${song.title}*\n🔗 ${song.watchUrl}\n_(Direct MP3 stream unavailable; set SONG_API_URL or .setapi for audio)_`,
+                            }, { quoted: msg }).catch(() => reply(`🎧 *${song.title}*\n🔗 ${song.watchUrl}`));
+                        } else {
+                            await reply(`❌ *${query}* sathi audio/result sapadla nahi. \`SONG_API_URL\` env madhe set kara kiwa \`.setapi\` vapra.`);
+                        }
                     } catch {
                         await reply(`❌ Could not fetch *${query}* right now.`);
                     }
