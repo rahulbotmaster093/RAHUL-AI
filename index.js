@@ -4,7 +4,7 @@ import os from "os";
 import zlib from "zlib";
 import http from "http";
 import crypto from "crypto";
-import { spawn } from "child_process";
+import { spawn, execFile } from "child_process";
 import pino from "pino";
 import {
     makeWASocket,
@@ -22,6 +22,7 @@ import {
 const CONFIG = {
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
+    REPO_URL: "https://github.com/rahulbotmaster093/RAHUL-AI",
     PREFIX: ".",
     MENU_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
@@ -49,6 +50,9 @@ const DEFAULT_SETTINGS = {
     menuStyle: 1,
     menuSize: "default",
     buttons: true,
+    prefix: ".",
+    noPrefix: false,
+    sudo: [],
 };
 
 const AUTO_REACT_EMOJIS = ["😂", "😀", "😅", "😃", "🌹", "🌷", "💮", "🌸", "❤️", "💯", "💥"];
@@ -57,14 +61,19 @@ function loadSettings() {
     try {
         if (fs.existsSync(CONFIG.SETTINGS_FILE)) {
             const parsed = JSON.parse(fs.readFileSync(CONFIG.SETTINGS_FILE, "utf8"));
-            return { ...DEFAULT_SETTINGS, ...parsed };
+            const merged = { ...DEFAULT_SETTINGS, ...parsed };
+            merged.sudo = Array.isArray(merged.sudo) ? merged.sudo.map((x) => String(x).replace(/\D/g, "")).filter(Boolean) : [];
+            merged.prefix = String(merged.prefix || CONFIG.PREFIX).trim() || CONFIG.PREFIX;
+            CONFIG.PREFIX = merged.prefix;
+            return merged;
         }
     } catch {}
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, prefix: CONFIG.PREFIX };
 }
 
 function saveSettings(nextSettings) {
     try {
+        CONFIG.PREFIX = String(nextSettings.prefix || CONFIG.PREFIX).trim() || CONFIG.PREFIX;
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
     } catch {}
 }
@@ -95,19 +104,34 @@ const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmo
 
 // Tap buttons for the main menus (WhatsApp poll: max 12 options)
 function menuButtons() {
-    const p = CONFIG.PREFIX;
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     return [
         { id: `${p}menu`, text: "✦ Menu V1" },
         { id: `${p}menu2`, text: "📖 Menu V2" },
         { id: `${p}menu3`, text: "📋 Menu V3" },
-        { id: `${p}menu4`, text: "⚡ Menu V4" },
+        { id: `${p}menu4`, text: "⚡ Poll Menu V4" },
         { id: `${p}settings`, text: "⚙️ Settings" },
+        { id: `${p}repo`, text: "📦 Repo" },
+        { id: `${p}runtime`, text: "⏱️ Runtime" },
         { id: `${p}ping`, text: "🏓 Ping" },
         { id: `${p}ping2`, text: "🛰️ Ping2" },
-        { id: `${p}status`, text: "📸 Status Help" },
         { id: `${p}mode public`, text: "🌍 Public Mode" },
         { id: `${p}mode private`, text: "🔒 Private Mode" },
         { id: `${p}btnmode off`, text: "🔢 Number Menu" },
+    ];
+}
+
+function menu4PollOptions() {
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
+    return [
+        { id: `${p}menu`, text: "✦ Menu V1" },
+        { id: `${p}menu2`, text: "📖 Command Deck" },
+        { id: `${p}menu3`, text: "📋 Category Grid" },
+        { id: `${p}repo`, text: "📦 RAHUL-AI Repo" },
+        { id: `${p}runtime`, text: "⏱️ Runtime Stats" },
+        { id: `${p}settings`, text: "⚙️ Live Settings" },
+        { id: `${p}ping`, text: "🏓 Speed Ping" },
+        { id: `${p}update`, text: "🔄 Check Update" },
     ];
 }
 
@@ -170,15 +194,16 @@ const TOGGLES = [
     ["autoreact", "AutoReact"],
     ["alwaysonline", "AlwaysOnline"],
     ["autobgm", "AutoBGM"],
+    ["noPrefix", "NoPrefix"],
 ];
 
 function menuSections() {
-    const p = CONFIG.PREFIX;
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${p}${cmd}`, description });
     return [
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
-            row("menu4", "Tap menu"),
+            row("menu4", "New poll menu"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
@@ -192,12 +217,14 @@ function menuSections() {
         ] },
         { title: "MEDIA & TOOLS", rows: [
             row("play", "Song search & audio"), row("song", "Song search & audio"), row("ytmp4", "YouTube MP4 video"),
-            row("mp3", "Video to MP3"), row("tourl", "Media to URL"), row("age", "Age calculator"),
-            row("calc", "Math calculator"), row("qr", "Text to QR"), row("uptime", "Uptime info"),
+            row("mp3", "Video to MP3"), row("ptv", "Video to PTV note"), row("tourl", "Media to URL"),
+            row("age", "Age calculator"), row("calc", "Math calculator"), row("qr", "Text to QR"),
             row("image", "AI image"), row("pair", "Pairing code"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
-            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
+            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("runtime", "Full runtime"),
+            row("repo", "GitHub repo"), row("restart", "Restart bot"), row("update", "Check/pull update"),
+            row("setprefix", "Change prefix"), row("setsudo", "Manage sudo"), row("connect", "Multi-session"),
             row("status", "send / sent / give"),
         ] },
     ];
@@ -216,9 +243,18 @@ const buttonJs = {
             },
         ];
     },
-    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
+    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, pollMenu4 = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const isMenuPayload = Boolean(list);
+
+        if (pollMenu4) {
+            return await sendPollButtons(
+                sock,
+                jid,
+                menu4PollOptions(),
+                `⚡ ${CONFIG.BOT_NAME} POLL MENU V4 (${settings.noPrefix ? "NOPREFIX" : CONFIG.PREFIX})`
+            );
+        }
 
         // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu)
         if (settings.buttons && isMenuPayload) {
@@ -380,6 +416,17 @@ function normalizeJid(jid = "") {
     }
 }
 
+function jidToNumber(jid = "") {
+    return String(jid || "").split(":")[0].split("@")[0].replace(/\D/g, "");
+}
+
+function isSudoOrOwner(sock, msg, senderJid) {
+    const botJid = normalizeJid(sock.user?.id || "");
+    if (msg.key.fromMe || senderJid === botJid) return true;
+    const num = jidToNumber(senderJid);
+    return Boolean(num && Array.isArray(settings.sudo) && settings.sudo.includes(num));
+}
+
 function extractText(msg) {
     let m = msg?.message;
     if (!m) return "";
@@ -415,10 +462,11 @@ function extractText(msg) {
 
 function formatUptime(ms) {
     const sec = Math.floor(ms / 1000);
-    const h = Math.floor(sec / 3600);
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
     const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
-    return `${h}h ${m}m ${s}s`;
+    return d > 0 ? `${d}d ${h}h ${m}m ${s}s` : `${h}h ${m}m ${s}s`;
 }
 
 function convertVideoToMp3(inputBuffer) {
@@ -462,6 +510,14 @@ function evalSafeMath(expr) {
     const result = Function(`"use strict"; return (${jsExpr});`)();
     if (typeof result !== "number" || !Number.isFinite(result)) return null;
     return result;
+}
+
+function runGit(args) {
+    return new Promise((resolve) => {
+        execFile("git", args, { timeout: 25000 }, (err, stdout, stderr) => {
+            resolve({ ok: !err, stdout: String(stdout || "").trim(), stderr: String(stderr || "").trim() });
+        });
+    });
 }
 
 // ===================== YTS2, YTDL, TOURL & AGE HELPERS =====================
@@ -584,7 +640,6 @@ async function fetchAbzYtDownload(ytUrl) {
 async function sendPlayAudioWithFallback(sock, remoteJid, msg, top) {
     const dl = await fetchAbzYtDownload(top.url).catch(() => ({}));
 
-    // 1) Direct audio URL from ytdl
     if (dl.audioUrl) {
         try {
             const res = await fetch(dl.audioUrl);
@@ -599,7 +654,6 @@ async function sendPlayAudioWithFallback(sock, remoteJid, msg, top) {
         } catch {}
     }
 
-    // 2) Fallback: download video URL from ytdl and convert to MP3 with ffmpeg
     if (dl.videoUrl) {
         try {
             const vRes = await fetch(dl.videoUrl);
@@ -920,7 +974,7 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
     await startExtraSession(cleanSid, sessionHash, remoteJid, msg);
 }
 
-// ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & .menu4) =====================
+// ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & NEW POLL .menu4) =====================
 const knownUsers = new Set();
 
 function menuGrid(items) {
@@ -932,7 +986,7 @@ function menuGrid(items) {
 }
 
 function buildMenu() {
-    const p = CONFIG.PREFIX;
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
     const section = (title, items) => [`*${title}*`, ...items.map((c) => `  ▸ ${c}`), ``];
     return [
@@ -941,25 +995,28 @@ function buildMenu() {
         `👤 ${CONFIG.OWNER_NAME}`,
         `⏱ ${up}`,
         `📶 ${settings.mode.toUpperCase()}`,
+        `🔤 Prefix: ${settings.noPrefix ? "OFF (NoPrefix)" : p}`,
         `🔗 Sessions: ${extraSockets.size}`,
         `━━━━━━━━━━━━━━━━`,
         ``,
-        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "uptime"].map((c) => p + c)),
-        ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
-        ...section("🎵 MEDIA & TOOLS", ["play", "song", "ytmp4", "mp3", "tourl", "age", "calc", "qr", "image", "pair"].map((c) => p + c)),
-        ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
+        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "uptime", "runtime"].map((c) => p + c)),
+        ...section("🎛️ TOGGLES & ADMIN", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode", "setprefix", "noprefix", "setsudo"].map((c) => p + c)),
+        ...section("🎵 MEDIA & TOOLS", ["play", "song", "ytmp4", "mp3", "ptv", "tourl", "age", "calc", "qr", "image", "pair"].map((c) => p + c)),
+        ...section("⚙️ SYSTEM & CONNECT", ["repo", "restart", "update", `${p}connect <SID>`, `rahulaiconnect=<SID>`]),
         ...section("📸 STATUS REPLY", ["send", "sent", "give"]),
     ].join("\n").trim();
 }
 
 function buildMenu2() {
-    const p = CONFIG.PREFIX;
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
     const items = [
         ["menu / menu2 / menu3 / menu4", "Command menus"],
         ["settings", "Live ON/OFF buttons"],
-        ["ping / ping2 / uptime", "Latency, RAM & uptime"],
+        ["ping / ping2 / uptime / runtime", "Latency, RAM & uptime"],
         ["mode public|private", "Access mode"],
+        ["setprefix <sym|false> / noprefix", "Prefix & NoPrefix mode"],
+        ["setsudo add|del|list <num>", "Sudo users"],
         ["btnmode on|off", "Buttons or numbers"],
         ["autostatusview on|off", "Auto view"],
         ["alwaysonline on|off", "Keep online"],
@@ -968,18 +1025,17 @@ function buildMenu2() {
         ["autobgm on|off", "Auto BGM"],
         ["play / song <q>", "Search & audio"],
         ["ytmp4 <url>", "Download MP4"],
-        ["mp3", "Video to MP3"],
+        ["mp3 / ptv", "Video to MP3 / PTV note"],
         ["tourl", "Media to URL"],
-        ["age <YYYY-MM-DD>", "Age calculator"],
-        ["calc <expr>", "Math calculator"],
-        ["qr <text>", "QR code generator"],
+        ["age / calc / qr", "Age, math & QR"],
         ["image <prompt>", "AI image"],
         ["pair <num>", "Pairing code"],
+        ["repo / restart / update", "GitHub, restart & update"],
         ["connect <SID>", "Multi-session connect"],
     ];
     return [
         `✦ *${CONFIG.BOT_NAME} COMMAND DECK*`,
-        `⏱ ${up} · Prefix: ${p}`,
+        `⏱ ${up} · Prefix: ${settings.noPrefix ? "OFF" : p}`,
         ``,
         ...items.map(([c, d]) => `◆ *${p}${c}*\n     _${d}_`),
     ].join("\n");
@@ -987,19 +1043,21 @@ function buildMenu2() {
 
 function buildMenu4() {
     return [
-        `⚡ *${CONFIG.BOT_NAME} TAP MENU* ⚡`,
-        ``,
-        `Hello 👋`,
-        `Khalcha button tap kara ani`,
-        `command select kara.`,
-        ``,
-        `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`,
+        `⚡ *${CONFIG.BOT_NAME} POLL MENU V4* ⚡`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `• Mode: *${settings.mode.toUpperCase()}*`,
+        `• Prefix: *${settings.noPrefix ? "NO-PREFIX" : CONFIG.PREFIX}*`,
+        `• Uptime: *${formatUptime(Date.now() - startTime)}*`,
+        `• Repo: ${CONFIG.REPO_URL}`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `Khalchya poll madhun option tap kara!`,
     ].join("\n");
 }
 
 function buildMenu3(userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const platform = os.platform() === "linux" ? "Linux" : os.platform();
+    const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     return [
         `# *${CONFIG.BOT_NAME}*`,
         `_v2 · ${settings.mode} mode · ${platform}_`,
@@ -1012,18 +1070,18 @@ function buildMenu3(userName) {
         `*GENERAL*`,
         menuGrid(["menu", "menu2", "menu3", "menu4"]),
         `*SETTINGS*`,
-        menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
+        menuGrid(["settings", "mode", "setprefix", "noprefix", "setsudo", "btnmode", "autostatusview", "alwaysonline"]),
         `*SYSTEM*`,
-        menuGrid(["ping", "ping2", "uptime"]),
+        menuGrid(["ping", "ping2", "uptime", "runtime", "repo", "restart", "update"]),
         `*SEARCH & MEDIA*`,
         menuGrid(["play", "song", "ytmp4", "image"]),
         `*TOOLS*`,
-        menuGrid(["mp3", "tourl", "age", "calc", "qr"]),
+        menuGrid(["mp3", "ptv", "tourl", "age", "calc", "qr"]),
         `*CONNECT*`,
         menuGrid(["pair", "connect", "rahulaiconnect="]),
         `*STATUS*`,
         menuGrid(["send", "sent", "give"]),
-        `_Prefix: ${CONFIG.PREFIX} · send/sent/give status la reply kara (prefix nako)._`,
+        `_Prefix: ${settings.noPrefix ? "OFF" : p} · send/sent/give status la reply kara (prefix nako)._`,
     ].join("\n");
 }
 
@@ -1033,6 +1091,9 @@ function buildSettingsText() {
         `⚙️ *${CONFIG.BOT_NAME} LIVE SETTINGS*`,
         `━━━━━━━━━━━━━━━━━━`,
         `• Mode: *${settings.mode.toUpperCase()}*`,
+        `• Prefix: *${settings.prefix}*`,
+        `• NoPrefix: *${flag(settings.noPrefix)}*`,
+        `• Sudo Count: *${settings.sudo.length}*`,
         `• Extra Sessions: *${extraSockets.size}*`,
         `• AutoStatusView: *${flag(settings.autostatusview)}*`,
         `• AlwaysOnline: *${flag(settings.alwaysonline)}*`,
@@ -1111,6 +1172,15 @@ function startKeepAlive() {
     }, 45000);
 }
 
+const KNOWN_COMMANDS = new Set([
+    "connect", "menu", "menu2", "menu3", "menu4", "btnmode", "status",
+    "uptime", "runtime", "calc", "qr", "tourl", "upload", "geturl", "uguu",
+    "age", "agecalc", "agecalculator", "ytmp4", "video", "mp3", "ptv",
+    "settings", "ping", "ping2", "mode", "autostatusview", "alwaysonline",
+    "autodl", "autoreact", "autobgm", "play", "song", "image", "pair",
+    "setprefix", "noprefix", "setsudo", "repo", "restart", "update",
+]);
+
 // ===================== SHARED MESSAGE HANDLERS =====================
 function attachMessageHandlers(sock, { isExtra = false } = {}) {
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
@@ -1155,9 +1225,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 toggle_autoreact: "autoreact",
                 toggle_alwaysonline: "alwaysonline",
                 toggle_autobgm: "autobgm",
+                toggle_noPrefix: "noPrefix",
             };
             if (toggleMap[rawBody]) {
-                if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
+                if (settings.mode === "private" && !isSudoOrOwner(sock, msg, senderJid) && !isExtra) continue;
                 const key = toggleMap[rawBody];
                 settings[key] = !settings[key];
                 saveSettings(settings);
@@ -1196,8 +1267,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             // 2b) Direct WhatsApp Auto-Connect: rahulaiconnect=<SESSION_ID>
             const directConnectMatch = body.match(/^rahulaiconnect\s*=\s*(.+)$/i);
             if (directConnectMatch) {
-                const botJid = normalizeJid(sock.user?.id || "");
-                const isOwner = msg.key.fromMe || senderJid === botJid;
+                const isOwner = isSudoOrOwner(sock, msg, senderJid);
                 if (settings.mode === "private" && !isOwner) continue;
                 await connectWithSessionId(sock, remoteJid, msg, directConnectMatch[1]);
                 continue;
@@ -1275,14 +1345,24 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
             }
 
-            // 6) Prefix Commands
-            if (!body.startsWith(CONFIG.PREFIX)) continue;
+            // 6) Prefix OR NoPrefix Commands
+            let withoutPrefix = "";
+            if (body.startsWith(CONFIG.PREFIX)) {
+                withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
+            } else if (settings.noPrefix) {
+                const firstToken = body.trim().split(/\s+/)[0]?.toLowerCase() || "";
+                if (KNOWN_COMMANDS.has(firstToken)) {
+                    withoutPrefix = body.trim();
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            }
 
-            const botJid = normalizeJid(sock.user?.id || "");
-            const isOwner = msg.key.fromMe || senderJid === botJid || isExtra;
+            const isOwner = isSudoOrOwner(sock, msg, senderJid) || isExtra;
             if (settings.mode === "private" && !isOwner) return;
 
-            const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
             const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
@@ -1291,6 +1371,118 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             switch (cmd) {
+                case "setprefix": {
+                    if (!isOwner) return reply("❌ Owner / sudo only.");
+                    const nextVal = (args[0] || "").trim();
+                    if (!nextVal) {
+                        return reply(`Current Prefix: *${settings.prefix}* | NoPrefix: *${settings.noPrefix ? "ON" : "OFF"}*\nUsage: ${CONFIG.PREFIX}setprefix <symbol|false>`);
+                    }
+                    if (/^(false|off|none|no)$/i.test(nextVal)) {
+                        settings.noPrefix = true;
+                        saveSettings(settings);
+                        return reply("✅ *setprefix false* -> NoPrefix mode *ON*! Aata prefix n Shift/dot nako, direct commands chaltil.");
+                    }
+                    settings.prefix = nextVal;
+                    settings.noPrefix = false;
+                    CONFIG.PREFIX = nextVal;
+                    saveSettings(settings);
+                    await reply(`✅ Prefix updated to *${nextVal}* (NoPrefix OFF)`);
+                    break;
+                }
+
+                case "noprefix": {
+                    if (!isOwner) return reply("❌ Owner / sudo only.");
+                    const st = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(st)) return reply(`Usage: ${CONFIG.PREFIX}noprefix on | off`);
+                    settings.noPrefix = st === "on";
+                    saveSettings(settings);
+                    await reply(`✅ NoPrefix *${st.toUpperCase()}*`);
+                    break;
+                }
+
+                case "setsudo": {
+                    if (!isOwner) return reply("❌ Owner / sudo only.");
+                    const sub = (args[0] || "").toLowerCase();
+                    const targetNum = (args[1] || "").replace(/\D/g, "") ||
+                        jidToNumber(msg.message?.extendedTextMessage?.contextInfo?.participant || "");
+
+                    if (sub === "list") {
+                        return reply(`👑 *SUDO USERS (${settings.sudo.length})*\n${settings.sudo.length ? settings.sudo.map((n, i) => `${i + 1}. ${n}`).join("\n") : "_None_"}`);
+                    }
+                    if (sub === "add") {
+                        if (!targetNum) return reply(`Usage: ${CONFIG.PREFIX}setsudo add <number>`);
+                        if (!settings.sudo.includes(targetNum)) settings.sudo.push(targetNum);
+                        saveSettings(settings);
+                        return reply(`✅ Added *${targetNum}* to sudo.`);
+                    }
+                    if (sub === "del" || sub === "remove") {
+                        if (!targetNum) return reply(`Usage: ${CONFIG.PREFIX}setsudo del <number>`);
+                        settings.sudo = settings.sudo.filter((n) => n !== targetNum);
+                        saveSettings(settings);
+                        return reply(`🗑️ Removed *${targetNum}* from sudo.`);
+                    }
+                    await reply(`Usage:\n• ${CONFIG.PREFIX}setsudo add <number>\n• ${CONFIG.PREFIX}setsudo del <number>\n• ${CONFIG.PREFIX}setsudo list`);
+                    break;
+                }
+
+                case "repo": {
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        text:
+                            `📦 *${CONFIG.BOT_NAME} REPOSITORY*\n` +
+                            `━━━━━━━━━━━━━━━━━━\n` +
+                            `• Repo: ${CONFIG.REPO_URL}\n` +
+                            `• Owner: *${CONFIG.OWNER_NAME}*\n` +
+                            `• Clone: \`git clone ${CONFIG.REPO_URL}.git\``,
+                        buttons: [
+                            { id: `${CONFIG.PREFIX}menu`, text: "📋 Menu" },
+                            { id: `${CONFIG.PREFIX}update`, text: "🔄 Update" },
+                        ],
+                    });
+                    break;
+                }
+
+                case "restart": {
+                    if (!isOwner) return reply("❌ Owner / sudo only.");
+                    await reply(`♻️ *${CONFIG.BOT_NAME}* restarting...`);
+                    shuttingDown = true;
+                    setTimeout(() => process.exit(0), 700);
+                    break;
+                }
+
+                case "update": {
+                    if (!isOwner) return reply("❌ Owner / sudo only.");
+                    await reply(`🔄 Checking *${CONFIG.REPO_URL}*...`);
+                    const fetched = await runGit(["fetch", "origin"]);
+                    if (!fetched.ok) {
+                        return reply(`⚠️ Git update unavailable in this container.\nRepo: ${CONFIG.REPO_URL}`);
+                    }
+                    const pulled = await runGit(["pull", "--ff-only"]);
+                    if (!pulled.ok) {
+                        return reply(`❌ Git pull failed:\n${pulled.stderr || pulled.stdout}`);
+                    }
+                    await reply(`✅ *${CONFIG.BOT_NAME} UPDATED*\n\`\`\`\n${pulled.stdout || "Already up to date."}\n\`\`\`\nRestarting...`);
+                    shuttingDown = true;
+                    setTimeout(() => process.exit(0), 1000);
+                    break;
+                }
+
+                case "ptv": {
+                    const quotedVideo =
+                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage ||
+                        msg.message?.videoMessage;
+                    if (!quotedVideo) return reply(`Reply to a video with ${CONFIG.PREFIX}ptv`);
+                    try {
+                        const stream = await downloadContentFromMessage(quotedVideo, "video");
+                        const chunks = [];
+                        for await (const chunk of stream) chunks.push(chunk);
+                        const videoBuf = Buffer.concat(chunks);
+                        await sock.sendMessage(remoteJid, { video: videoBuf, ptv: true }, { quoted: msg });
+                    } catch (err) {
+                        await reply(`❌ PTV send failed: ${err?.message || "error"}`);
+                    }
+                    break;
+                }
+
                 case "connect": {
                     if (!query) {
                         return buttonJs.send(sock, remoteJid, msg, {
@@ -1345,13 +1537,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
                 case "menu4": {
                     await buttonJs.send(sock, remoteJid, msg, {
-                        imageUrl: CONFIG.MENU_IMAGE,
-                        list: true,
+                        pollMenu4: true,
                         text: buildMenu4(),
-                        buttons: [
-                            { id: "cmd_settings", text: "⚙️ Settings" },
-                            { id: "cmd_ping", text: "🏓 Ping" },
-                        ],
                     });
                     break;
                 }
@@ -1386,6 +1573,25 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• Running: *${formatUptime(Date.now() - startTime)}*\n` +
                         `• RAM: *${mem} MB*\n` +
                         `• Mode: *${settings.mode.toUpperCase()}*\n` +
+                        `• Extra Sessions: *${extraSockets.size}*`
+                    );
+                    break;
+                }
+
+                case "runtime": {
+                    const mem = process.memoryUsage();
+                    const mb = (n) => (n / 1024 / 1024).toFixed(1);
+                    await reply(
+                        `🖥️ *${CONFIG.BOT_NAME} RUNTIME*\n` +
+                        `━━━━━━━━━━━━━━━━━━\n` +
+                        `• Bot Uptime: *${formatUptime(Date.now() - startTime)}*\n` +
+                        `• OS Uptime: *${formatUptime(os.uptime() * 1000)}*\n` +
+                        `• Platform: *${os.platform()} (${os.arch()})*\n` +
+                        `• Node: *${process.version}*\n` +
+                        `• RSS RAM: *${mb(mem.rss)} MB*\n` +
+                        `• Heap Used: *${mb(mem.heapUsed)} MB*\n` +
+                        `• Free RAM: *${mb(os.freemem())} / ${mb(os.totalmem())} MB*\n` +
+                        `• Prefix: *${settings.noPrefix ? "NO-PREFIX" : settings.prefix}*\n` +
                         `• Extra Sessions: *${extraSockets.size}*`
                     );
                     break;
@@ -1576,7 +1782,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• RAM: ${mem} MB\n` +
                         `• Mode: ${settings.mode.toUpperCase()}\n` +
                         `• Extra Sessions: ${extraSockets.size}\n` +
-                        `• Prefix: ${CONFIG.PREFIX}`
+                        `• Prefix: ${settings.noPrefix ? "NO-PREFIX" : CONFIG.PREFIX}`
                     );
                     break;
                 }
@@ -1742,7 +1948,7 @@ async function startBot() {
                     const caption = [
                         `🚀 *${CONFIG.BOT_NAME} IS ONLINE*`,
                         `👑 Owner: ${CONFIG.OWNER_NAME}`,
-                        `🔹 Prefix: ${CONFIG.PREFIX}`,
+                        `🔹 Prefix: ${settings.noPrefix ? "NO-PREFIX" : CONFIG.PREFIX}`,
                         `⚙️ Mode: ${settings.mode.toUpperCase()}`,
                         `Type *${CONFIG.PREFIX}menu* to start.`,
                     ].join("\n");
