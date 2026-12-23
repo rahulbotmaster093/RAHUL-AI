@@ -113,7 +113,7 @@ function menuButtons() {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     return [
         { id: `${p}menu`, text: "✦ Menu V1" },
-        { id: `${p}menu2`, text: "📖 Menu V2" },
+        { id: `${p}menu2`, text: "📊 Tables Menu V2" },
         { id: `${p}menu3`, text: "📋 Menu V3" },
         { id: `${p}menu4`, text: "⚡ Poll Menu V4" },
         { id: `${p}settings`, text: "⚙️ Settings" },
@@ -131,7 +131,7 @@ function menu4PollOptions() {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     return [
         { id: `${p}menu`, text: "✦ Menu V1" },
-        { id: `${p}menu2`, text: "📖 Command Deck" },
+        { id: `${p}menu2`, text: "📊 Tables Menu V2" },
         { id: `${p}menu3`, text: "📋 Category Grid" },
         { id: `${p}repo`, text: "📦 RAHUL-AI Repo" },
         { id: `${p}runtime`, text: "⏱️ Runtime Stats" },
@@ -208,7 +208,7 @@ function menuSections() {
     const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${p}${cmd}`, description });
     return [
         { title: "MENUS", rows: [
-            row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
+            row("menu", "Main menu"), row("menu2", "Tables menu"), row("menu3", "Category menu"),
             row("menu4", "New poll menu"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
@@ -249,7 +249,7 @@ const buttonJs = {
             },
         ];
     },
-    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, pollMenu4 = false }) {
+    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, pollMenu4 = false, forceImageCaption = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const isMenuPayload = Boolean(list);
 
@@ -262,8 +262,8 @@ const buttonJs = {
             );
         }
 
-        // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu)
-        if (settings.buttons && isMenuPayload) {
+        // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu) unless forceImageCaption is true (e.g. Tables Menu V2)
+        if (settings.buttons && isMenuPayload && !forceImageCaption) {
             try {
                 return await sendPollButtons(
                     sock,
@@ -276,7 +276,7 @@ const buttonJs = {
             }
         }
 
-        // btnmode OFF: send new-style numbered menu (with optional image)
+        // btnmode OFF (or forceImageCaption): send menu with optional image
         const options = settings.buttons
             ? []
             : list
@@ -299,9 +299,9 @@ const buttonJs = {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
         }
-        if (settings.buttons && !isMenuPayload && buttons.length) {
+        if (settings.buttons && buttons.length) {
             try {
-                await sendPollButtons(sock, jid, buttons);
+                await sendPollButtons(sock, jid, buttons, `⚡ ${CONFIG.BOT_NAME} - Quick Actions`);
             } catch (err) {
                 console.log("[BUTTONS] Poll send failed:", err?.message || err);
             }
@@ -1046,7 +1046,7 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
     await startExtraSession(cleanSid, sessionHash, remoteJid, msg);
 }
 
-// ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & NEW POLL .menu4) =====================
+// ===================== NEW STYLISH MENUS (.menu, .menu2 TABLES, .menu3 & .menu4) =====================
 const knownUsers = new Set();
 
 function menuGrid(items) {
@@ -1079,37 +1079,112 @@ function buildMenu() {
     ].join("\n").trim();
 }
 
+// Tables Menu V2 (clean ASCII tables inside image caption)
+function padCell(str, width) {
+    const s = String(str ?? "");
+    return s.length >= width ? s.slice(0, width) : s + " ".repeat(width - s.length);
+}
+
+function formatAsciiTable(headers, rows, widths) {
+    const line = (l, m, r) => l + widths.map((w) => "─".repeat(w + 2)).join(m) + r;
+    const rowStr = (cells) => "│ " + cells.map((c, i) => padCell(c, widths[i])).join(" │ ") + " │";
+    return [
+        line("┌", "┬", "┐"),
+        rowStr(headers),
+        line("├", "┼", "┤"),
+        ...rows.map(rowStr),
+        line("└", "┴", "┘"),
+    ].join("\n");
+}
+
 function buildMenu2() {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
-    const items = [
-        ["menu / menu2 / menu3 / menu4", "Command menus"],
-        ["settings", "Live ON/OFF buttons"],
-        ["ping / ping2 / uptime / runtime", "Latency, RAM & uptime"],
-        ["mode public|private", "Access mode"],
-        ["setprefix <sym|false> / noprefix", "Prefix & NoPrefix mode"],
-        ["setsudo add|del|list <num>", "Sudo users"],
-        ["btnmode on|off", "Buttons or numbers"],
-        ["autostatusview on|off", "Auto view"],
-        ["alwaysonline on|off", "Keep online"],
-        ["autodl on|off", "Chat downloader"],
-        ["autoreact on|off", "Auto reactions"],
-        ["autobgm on|off", "Auto BGM"],
-        ["play / song <q>", "Search & audio"],
-        ["ytmp4 <url>", "Download MP4"],
-        ["mp3 / ptv", "Video to MP3 / PTV note"],
-        ["tourl", "Media to URL"],
-        ["age / calc / qr", "Age, math & QR"],
-        ["image <prompt>", "AI image"],
-        ["pair <num>", "Pairing code"],
-        ["repo / restart / update", "GitHub, restart & update"],
-        ["connect <SID>", "Multi-session connect"],
-    ];
+    const onOff = (v) => (v ? "ON" : "OFF");
+
+    const infoTable = formatAsciiTable(
+        ["BOT", "MODE", "PREFIX", "UPTIME"],
+        [[CONFIG.BOT_NAME, settings.mode.toUpperCase(), settings.noPrefix ? "NONE" : p, up.slice(0, 10)]],
+        [9, 7, 6, 10]
+    );
+
+    const menuTable = formatAsciiTable(
+        ["CMD", "STYLE"],
+        [
+            [`${p}menu`, "Classic"],
+            [`${p}menu2`, "Tables (Now)"],
+            [`${p}menu3`, "Grid"],
+            [`${p}menu4`, "Poll"],
+        ],
+        [10, 26]
+    );
+
+    const toggleTable = formatAsciiTable(
+        ["FEATURE", "STATE", "CMD"],
+        [
+            ["StatusView", onOff(settings.autostatusview), `${p}autostatusview`],
+            ["AutoDL", onOff(settings.autodl), `${p}autodl`],
+            ["AutoReact", onOff(settings.autoreact), `${p}autoreact`],
+            ["Online", onOff(settings.alwaysonline), `${p}alwaysonline`],
+            ["AutoBGM", onOff(settings.autobgm), `${p}autobgm`],
+            ["NoPrefix", onOff(settings.noPrefix), `${p}noprefix`],
+        ],
+        [11, 5, 17]
+    );
+
+    const mediaTable = formatAsciiTable(
+        ["COMMAND", "ACTION"],
+        [
+            [`${p}play / song`, "YT Audio"],
+            [`${p}ytmp4`, "YT Video"],
+            [`${p}mp3`, "Vid -> MP3"],
+            [`${p}ptv`, "Vid -> PTV"],
+            [`${p}tourl`, "Upload URL"],
+            [`${p}image`, "AI Image"],
+            [`${p}qr`, "QR Code"],
+            [`${p}age`, "Age Calc"],
+            [`${p}calc`, "Math Calc"],
+        ],
+        [15, 21]
+    );
+
+    const sysTable = formatAsciiTable(
+        ["COMMAND", "ACTION"],
+        [
+            [`${p}settings`, "Panel"],
+            [`${p}mode`, "Public/Priv"],
+            [`${p}setprefix`, "Prefix"],
+            [`${p}setsudo`, "Sudo"],
+            [`${p}btnmode`, "Btn/Num"],
+            [`${p}ping / 2`, "Speed/RAM"],
+            [`${p}runtime`, "System"],
+            [`${p}pair`, "Pair Code"],
+            [`${p}connect`, "Multi-Sess"],
+            [`${p}repo`, "GitHub"],
+            [`${p}update`, "Pull Repo"],
+            [`${p}restart`, "Reboot"],
+            ["send/sent/give", "Status Rep"],
+        ],
+        [15, 21]
+    );
+
     return [
-        `✦ *${CONFIG.BOT_NAME} COMMAND DECK*`,
-        `⏱ ${up} · Prefix: ${settings.noPrefix ? "OFF" : p}`,
-        ``,
-        ...items.map(([c, d]) => `◆ *${p}${c}*\n     _${d}_`),
+        `📊 *${CONFIG.BOT_NAME} • TABLES MENU V2*`,
+        "```",
+        infoTable,
+        "",
+        "MENUS",
+        menuTable,
+        "",
+        "TOGGLES",
+        toggleTable,
+        "",
+        "MEDIA & TOOLS",
+        mediaTable,
+        "",
+        "SYSTEM & CONNECT",
+        sysTable,
+        "```",
     ].join("\n");
 }
 
@@ -1572,7 +1647,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         list: true,
                         text: buildMenu(),
                         buttons: [
-                            { id: "cmd_menu2", text: "📖 Menu V2" },
+                            { id: "cmd_menu2", text: "📊 Tables Menu V2" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
                             { id: "cmd_ping", text: "🏓 Ping" },
                         ],
@@ -1584,9 +1659,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
+                        forceImageCaption: true,
                         text: buildMenu2(),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
+                            { id: "cmd_menu3", text: "📋 Menu V3" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
                         ],
                     });
@@ -1600,7 +1677,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
-                            { id: "cmd_menu2", text: "📖 Menu V2" },
+                            { id: "cmd_menu2", text: "📊 Tables Menu V2" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
                         ],
                     });
