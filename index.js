@@ -656,6 +656,23 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
+// ===================== MENU IMAGE THUMBNAIL HELPER =====================
+let cachedMenuThumb = null;
+async function getMenuThumbnailBuffer() {
+    if (cachedMenuThumb) return cachedMenuThumb;
+    if (!CONFIG.MENU_IMAGE) return null;
+    try {
+        const res = await fetch(CONFIG.MENU_IMAGE);
+        if (!res.ok) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!buf.length) return null;
+        cachedMenuThumb = buf;
+        return buf;
+    } catch {
+        return null;
+    }
+}
+
 // ===================== TABLE MENU (rich response) =====================
 // Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
 async function sendTableMenu(sock, jid, userName) {
@@ -678,8 +695,16 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const submessages = [{ messageType: 2, messageText: header }];
-    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
+    const thumbBuf = await getMenuThumbnailBuffer();
+
+    const submessages = [
+        ...(thumbBuf ? [{ messageType: 3, imageMetadata: { url: CONFIG.MENU_IMAGE, jpegThumbnail: thumbBuf } }] : []),
+        { messageType: 2, messageText: header },
+    ];
+    const primitives = [
+        ...(thumbBuf ? [{ url: CONFIG.MENU_IMAGE, __typename: "GenAIMediaUXPrimitive" }] : []),
+        { text: header, __typename: "GenAIMarkdownTextUXPrimitive" },
+    ];
     for (const [title, list] of groups) {
         const rows = [[title, "", ""]];
         for (let i = 0; i < list.length; i += 3) {
@@ -717,6 +742,17 @@ async function sendTableMenu(sock, jid, userName) {
                         forwardingScore: 1,
                         forwardOrigin: 4,
                         forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                        ...(thumbBuf ? {
+                            externalAdReply: {
+                                title: CONFIG.BOT_NAME,
+                                body: `${settings.mode.toUpperCase()} · ${CONFIG.OWNER_NAME}`,
+                                mediaType: 1,
+                                renderLargerThumbnail: true,
+                                sourceUrl: CONFIG.MENU_IMAGE,
+                                thumbnailUrl: CONFIG.MENU_IMAGE,
+                                thumbnail: thumbBuf,
+                            },
+                        } : {}),
                     },
                 },
             },
@@ -731,7 +767,6 @@ async function sendTableMenu(sock, jid, userName) {
             console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
             return false;
         }
-        await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE } }).catch(() => {});
         await sock.relayMessage(jid, message, {});
         return true;
     } catch (err) {
