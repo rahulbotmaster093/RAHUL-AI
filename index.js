@@ -193,6 +193,7 @@ function menuSections() {
         { title: "MEDIA & TOOLS", rows: [
             row("play", "Song search & audio"), row("song", "Song search & audio"), row("ytmp4", "YouTube MP4 video"),
             row("mp3", "Video to MP3"), row("tourl", "Media to URL"), row("age", "Age calculator"),
+            row("calc", "Math calculator"), row("qr", "Text to QR"), row("uptime", "Uptime info"),
             row("image", "AI image"), row("pair", "Pairing code"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
@@ -454,6 +455,15 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
+function evalSafeMath(expr) {
+    const clean = String(expr || "").replace(/\s+/g, "");
+    if (!clean || !/^[0-9+\-*/().%^]+$/.test(clean)) return null;
+    const jsExpr = clean.replace(/\^/g, "**");
+    const result = Function(`"use strict"; return (${jsExpr});`)();
+    if (typeof result !== "number" || !Number.isFinite(result)) return null;
+    return result;
+}
+
 // ===================== YTS2, YTDL, TOURL & AGE HELPERS =====================
 function pickFirstVideoItem(data) {
     const candidates = [
@@ -494,7 +504,6 @@ async function searchYouTubeYts2(query) {
         videoUrl = `https://www.youtube.com/watch?v=${rawId}`;
     }
 
-    // Fallback search if yts2 returns empty array
     if (!videoUrl) {
         try {
             const fbRes = await fetch(`https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`);
@@ -521,21 +530,48 @@ async function searchYouTubeYts2(query) {
     };
 }
 
+function collectMediaUrls(obj, out = []) {
+    if (!obj) return out;
+    if (typeof obj === "string") {
+        if (/^https?:\/\//i.test(obj)) out.push(obj);
+        return out;
+    }
+    if (Array.isArray(obj)) {
+        for (const item of obj) collectMediaUrls(item, out);
+        return out;
+    }
+    if (typeof obj === "object") {
+        for (const [k, v] of Object.entries(obj)) {
+            if (/url|link|stream|download|audio|mp3|video|mp4|src/i.test(k) || typeof v === "object") {
+                collectMediaUrls(v, out);
+            }
+        }
+    }
+    return out;
+}
+
 async function fetchAbzYtDownload(ytUrl) {
     const endpoint = `${CONFIG.YTDL_API_URL}${encodeURIComponent(ytUrl)}`;
-    const r = await fetch(endpoint, { headers: { Accept: "application/json" } });
-    const json = await r.json().catch(() => ({}));
+    let json = {};
+    try {
+        const r = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        json = await r.json().catch(() => ({}));
+    } catch {}
+
     const d = json?.data || json?.result || json || {};
+    const allUrls = collectMediaUrls(d);
 
     const audioUrl =
         d?.audio || d?.mp3 || d?.audioUrl || d?.audio_url || d?.download_audio ||
-        (Array.isArray(d?.audios) ? d.audios[0]?.url : "") || "";
+        (Array.isArray(d?.audios) ? d.audios[0]?.url : "") ||
+        allUrls.find((u) => /(mp3|m4a|opus|audio|itag=140|mime=audio)/i.test(u)) || "";
 
     const videoUrl =
         d?.video || d?.mp4 || d?.videoUrl || d?.video_url || d?.download_url || d?.url ||
         (Array.isArray(d?.formats)
             ? (d.formats.find((f) => f?.url && /mp4|video/i.test(f?.mimeType || f?.type || ""))?.url || d.formats[0]?.url)
-            : "") || "";
+            : "") ||
+        allUrls.find((u) => /(mp4|video|googlevideo)/i.test(u)) || "";
 
     return {
         title: d?.title || json?.title || "YouTube Media",
@@ -543,6 +579,42 @@ async function fetchAbzYtDownload(ytUrl) {
         videoUrl,
         raw: d,
     };
+}
+
+async function sendPlayAudioWithFallback(sock, remoteJid, msg, top) {
+    const dl = await fetchAbzYtDownload(top.url).catch(() => ({}));
+
+    // 1) Direct audio URL from ytdl
+    if (dl.audioUrl) {
+        try {
+            const res = await fetch(dl.audioUrl);
+            if (res.ok) {
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (buf.length > 1024) {
+                    const mime = (res.headers.get("content-type") || "").includes("mp4") ? "audio/mp4" : "audio/mpeg";
+                    await sock.sendMessage(remoteJid, { audio: buf, mimetype: mime, ptt: false }, { quoted: msg });
+                    return true;
+                }
+            }
+        } catch {}
+    }
+
+    // 2) Fallback: download video URL from ytdl and convert to MP3 with ffmpeg
+    if (dl.videoUrl) {
+        try {
+            const vRes = await fetch(dl.videoUrl);
+            if (vRes.ok) {
+                const vBuf = Buffer.from(await vRes.arrayBuffer());
+                const mp3Buf = await convertVideoToMp3(vBuf);
+                if (mp3Buf && mp3Buf.length > 1024) {
+                    await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                    return true;
+                }
+            }
+        } catch {}
+    }
+
+    return false;
 }
 
 function findQuotedMedia(msg) {
@@ -872,9 +944,9 @@ function buildMenu() {
         `🔗 Sessions: ${extraSockets.size}`,
         `━━━━━━━━━━━━━━━━`,
         ``,
-        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
+        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "uptime"].map((c) => p + c)),
         ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
-        ...section("🎵 MEDIA & TOOLS", ["play", "song", "ytmp4", "mp3", "tourl", "age", "image", "pair"].map((c) => p + c)),
+        ...section("🎵 MEDIA & TOOLS", ["play", "song", "ytmp4", "mp3", "tourl", "age", "calc", "qr", "image", "pair"].map((c) => p + c)),
         ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
         ...section("📸 STATUS REPLY", ["send", "sent", "give"]),
     ].join("\n").trim();
@@ -886,7 +958,7 @@ function buildMenu2() {
     const items = [
         ["menu / menu2 / menu3 / menu4", "Command menus"],
         ["settings", "Live ON/OFF buttons"],
-        ["ping / ping2", "Latency & RAM"],
+        ["ping / ping2 / uptime", "Latency, RAM & uptime"],
         ["mode public|private", "Access mode"],
         ["btnmode on|off", "Buttons or numbers"],
         ["autostatusview on|off", "Auto view"],
@@ -899,6 +971,8 @@ function buildMenu2() {
         ["mp3", "Video to MP3"],
         ["tourl", "Media to URL"],
         ["age <YYYY-MM-DD>", "Age calculator"],
+        ["calc <expr>", "Math calculator"],
+        ["qr <text>", "QR code generator"],
         ["image <prompt>", "AI image"],
         ["pair <num>", "Pairing code"],
         ["connect <SID>", "Multi-session connect"],
@@ -940,11 +1014,11 @@ function buildMenu3(userName) {
         `*SETTINGS*`,
         menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
         `*SYSTEM*`,
-        menuGrid(["ping", "ping2"]),
+        menuGrid(["ping", "ping2", "uptime"]),
         `*SEARCH & MEDIA*`,
         menuGrid(["play", "song", "ytmp4", "image"]),
         `*TOOLS*`,
-        menuGrid(["mp3", "tourl", "age"]),
+        menuGrid(["mp3", "tourl", "age", "calc", "qr"]),
         `*CONNECT*`,
         menuGrid(["pair", "connect", "rahulaiconnect="]),
         `*STATUS*`,
@@ -1305,6 +1379,40 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
+                case "uptime": {
+                    const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+                    await reply(
+                        `⏱️ *${CONFIG.BOT_NAME} UPTIME*\n` +
+                        `• Running: *${formatUptime(Date.now() - startTime)}*\n` +
+                        `• RAM: *${mem} MB*\n` +
+                        `• Mode: *${settings.mode.toUpperCase()}*\n` +
+                        `• Extra Sessions: *${extraSockets.size}*`
+                    );
+                    break;
+                }
+
+                case "calc": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}calc (1200 * 18) / 100`);
+                    const ans = evalSafeMath(query);
+                    if (ans === null) return reply("❌ Invalid math expression.");
+                    await reply(`🧮 *${query}* = *${ans}*`);
+                    break;
+                }
+
+                case "qr": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}qr <text or url>`);
+                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&data=${encodeURIComponent(query)}`;
+                    try {
+                        await sock.sendMessage(remoteJid, {
+                            image: { url: qrUrl },
+                            caption: `🔳 *${CONFIG.BOT_NAME} QR*\n${query}`,
+                        }, { quoted: msg });
+                    } catch {
+                        await reply("❌ QR generate karnyat error aala.");
+                    }
+                    break;
+                }
+
                 case "tourl":
                 case "upload":
                 case "geturl":
@@ -1513,27 +1621,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                             return reply(`🔎 Found query: *${query}* (No video result from yts2).`);
                         }
 
-                        let sentAudio = false;
-                        try {
-                            const dl = await fetchAbzYtDownload(top.url);
-                            if (dl.audioUrl) {
-                                const audioRes = await fetch(dl.audioUrl);
-                                if (audioRes.ok) {
-                                    const audioBuf = Buffer.from(await audioRes.arrayBuffer());
-                                    await sock.sendMessage(remoteJid, {
-                                        audio: audioBuf,
-                                        mimetype: "audio/mpeg",
-                                        ptt: false,
-                                    }, { quoted: msg });
-                                    sentAudio = true;
-                                }
-                            }
-                        } catch {}
+                        const sentAudio = await sendPlayAudioWithFallback(sock, remoteJid, msg, top);
 
                         await sock.sendMessage(remoteJid, {
                             ...(top.thumbnail
-                                ? { image: { url: top.thumbnail }, caption: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : ""}` }
-                                : { text: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : ""}` }),
+                                ? { image: { url: top.thumbnail }, caption: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream."}` }
+                                : { text: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : "\n⚠️ Audio API did not return stream."}` }),
                         }, { quoted: msg });
                     } catch {
                         await reply(`❌ Could not fetch *${query}* right now.`);
