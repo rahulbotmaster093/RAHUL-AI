@@ -35,8 +35,6 @@ const CONFIG = {
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
     EXTRA_SESSIONS_DIR: path.join(os.tmpdir(), "rahul-ai-sessions"),
-    // "auto" = safe standard image/text + numbered menu (reliable); "interactive" = native_flow try first
-    BUTTONS_MODE: String(process.env.BUTTONS_MODE || "auto").toLowerCase(),
 };
 
 const DEFAULT_SETTINGS = {
@@ -106,7 +104,7 @@ function menuSections() {
     return [
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
-            row("menu4", "Tap menu"), row("buttons", "Menu buttons"), row("buttons2", "Extra buttons"),
+            row("menu4", "Tap menu"), row("buttons", "Menu buttons"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
@@ -162,13 +160,6 @@ const buttonJs = {
             { id: "cmd_menu4", text: "⚡ Menu V4" },
         ];
     },
-    buildExtraButtons(cur = settings) {
-        return [
-            { id: "toggle_alwaysonline", text: `AlwaysOnline: ${cur.alwaysonline ? "ON ✅" : "OFF ❌"}` },
-            { id: "toggle_autobgm", text: `AutoBGM: ${cur.autobgm ? "ON ✅" : "OFF ❌"}` },
-            { id: "cmd_ping2", text: "🛰️ Ping2" },
-        ];
-    },
     async sendInteractive(sock, jid, quoted, { text, imageUrl, footer, nativeButtons }) {
         let header = { hasMediaAttachment: false };
         if (imageUrl) {
@@ -212,7 +203,7 @@ const buttonJs = {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const nativeButtons = [...(list ? [this.buildList()] : []), ...this.buildButtons(buttons)];
 
-        if (settings.buttons && CONFIG.BUTTONS_MODE === "interactive" && nativeButtons.length > 0) {
+        if (settings.buttons && nativeButtons.length > 0) {
             try {
                 return await this.sendInteractive(sock, jid, quoted, { text, imageUrl, footer: foot, nativeButtons });
             } catch (err) {
@@ -360,7 +351,15 @@ function normalizeJid(jid = "") {
 function extractText(msg) {
     let m = msg?.message;
     if (!m) return "";
-    m = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m;
+    for (let i = 0; i < 4; i++) {
+        const inner =
+            m.ephemeralMessage?.message ||
+            m.viewOnceMessage?.message ||
+            m.viewOnceMessageV2?.message ||
+            m.documentWithCaptionMessage?.message;
+        if (!inner) break;
+        m = inner;
+    }
 
     let nativeId = "";
     const nativeJson = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
@@ -644,7 +643,7 @@ function buildMenu() {
         `🔗 Sessions: ${extraSockets.size}`,
         `━━━━━━━━━━━━━━━━`,
         ``,
-        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "buttons", "buttons2", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
+        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "buttons", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
         ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
         ...section("🎵 MEDIA", ["play", "song", "mp3", "image", "pair"].map((c) => p + c)),
         ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
@@ -657,7 +656,7 @@ function buildMenu2() {
     const up = formatUptime(Date.now() - startTime);
     const items = [
         ["menu / menu2 / menu3 / menu4", "Command menus"],
-        ["buttons / buttons2", "Button panels"],
+        ["buttons", "Button panel"],
         ["settings", "Live ON/OFF buttons"],
         ["ping / ping2", "Latency & RAM"],
         ["mode public|private", "Access mode"],
@@ -706,7 +705,7 @@ function buildMenu3(userName) {
         `*Users:* ${knownUsers.size}`,
         ``,
         `*GENERAL*`,
-        menuGrid(["menu", "menu2", "menu3", "menu4", "buttons", "buttons2"]),
+        menuGrid(["menu", "menu2", "menu3", "menu4", "buttons"]),
         `*SETTINGS*`,
         menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
         `*SYSTEM*`,
@@ -973,7 +972,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
             const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
-            if (["menu", "buttons"].includes(cmd) && /^[234]$/.test(args[0] || "")) cmd += args[0];
+            if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
             const query = args.join(" ").trim();
 
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
@@ -1063,14 +1062,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         text: `🔘 *${CONFIG.BOT_NAME} BUTTONS*\nMenu select kara:`,
                         buttons: buttonJs.buildMenuButtons(),
-                    });
-                    break;
-                }
-
-                case "buttons2": {
-                    await buttonJs.send(sock, remoteJid, msg, {
-                        text: `🔘 *${CONFIG.BOT_NAME} EXTRA BUTTONS*\nON/OFF sathi tap kara:`,
-                        buttons: buttonJs.buildExtraButtons(settings),
                     });
                     break;
                 }
