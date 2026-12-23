@@ -46,3 +46,6 @@
 SESSION_ID=RAHUL-AI~your_primary_session_here
 PAIR_API_URL=[https://rahul-ai-pair.onrender.com/pair](https://rahul-ai-pair.onrender.com/pair)
 PORT=8000
+npm install
+node index.js
+
