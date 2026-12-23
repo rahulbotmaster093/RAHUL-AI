@@ -32,6 +32,7 @@ const CONFIG = {
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
+    STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
     EXTRA_SESSIONS_DIR: path.join(os.tmpdir(), "rahul-ai-sessions"),
 };
@@ -87,7 +88,6 @@ let shuttingDown = false;
 const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessionId }
 
 // ===================== INLINE button.js HELPER =====================
-// WhatsApp juna "buttons" format dakhvat nahi, mhanun native flow (interactive) vaparto.
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
 
 const TOGGLES = [
@@ -172,9 +172,11 @@ const buttonJs = {
         if (imageUrl) {
             try {
                 const media = await prepareWAMessageMedia({ image: { url: imageUrl } }, { upload: sock.waUploadToServer });
-                header = { hasMediaAttachment: true, imageMessage: media.imageMessage };
+                if (media?.imageMessage) {
+                    header = { hasMediaAttachment: true, imageMessage: media.imageMessage };
+                }
             } catch (err) {
-                console.log("[BUTTONS] Image failed:", err?.message || err);
+                console.log("[BUTTONS] Image media prep failed:", err?.message || err);
             }
         }
         const waMsg = generateWAMessageFromContent(
@@ -189,7 +191,6 @@ const buttonJs = {
             },
             { userJid: sock.user?.id, ...(quoted ? { quoted } : {}) }
         );
-        // Ya nodes shivay WhatsApp buttons dakhvat nahi
         const additionalNodes = [
             {
                 tag: "biz",
@@ -212,11 +213,10 @@ const buttonJs = {
             try {
                 return await this.sendInteractive(sock, jid, quoted, { text, imageUrl, footer: foot, nativeButtons });
             } catch (err) {
-                console.log("[BUTTONS] Send failed:", err?.message || err);
+                console.log("[BUTTONS] Interactive fallback to standard msg:", err?.message || err);
             }
         }
 
-        // Fallback: number menu (message la reply karun number pathva)
         const options = [
             ...(list ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title }))) : []),
             ...(list ? [] : buttons),
@@ -229,7 +229,9 @@ const buttonJs = {
         if (imageUrl) {
             try {
                 sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: numbered }, opts);
-            } catch {}
+            } catch (err) {
+                console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
+            }
         }
         if (!sent) sent = await sock.sendMessage(jid, { text: numbered }, opts);
         if (sent?.key?.id && options.length) {
@@ -251,14 +253,15 @@ function getStartupKey(ownerJid) {
 function claimStartupMessageSlot(ownerJid) {
     if (!ownerJid || startupSentGlobal) return false;
     const key = getStartupKey(ownerJid);
-    startupSentGlobal = true;
+    startupSentGlobal = true; // atomic in-memory claim per process boot
 
     try {
         ensureDir(path.dirname(CONFIG.STARTUP_LOCK_FILE));
         const existing = fs.existsSync(CONFIG.STARTUP_LOCK_FILE)
             ? JSON.parse(fs.readFileSync(CONFIG.STARTUP_LOCK_FILE, "utf8"))
             : {};
-        if (existing && existing[key]) {
+        const lastSent = Number(existing?.[key] || 0);
+        if (lastSent && Date.now() - lastSent < CONFIG.STARTUP_TTL_MS) {
             return false;
         }
         existing[key] = Date.now();
@@ -587,7 +590,6 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
         });
     }
 
-    // Primary owner session is NEVER overwritten or closed
     if (!CONFIG.SESSION_ID) {
         CONFIG.SESSION_ID = cleanSid;
         process.env.SESSION_ID = cleanSid;
@@ -600,7 +602,6 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
         return;
     }
 
-    // Primary chi session parat connect keli tar 440 error yeto
     if (cleanSid === CONFIG.SESSION_ID) {
         await sock.sendMessage(remoteJid, {
             text: "✅ Hi session aadhich connected aahe.",
@@ -616,10 +617,9 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
     await startExtraSession(cleanSid, sessionHash, remoteJid, msg);
 }
 
-// ===================== NEW STYLISH MENUS (.menu, .menu2 & .menu3) =====================
+// ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & .menu4) =====================
 const knownUsers = new Set();
 
-// Commands 2 columns madhe (WhatsApp monospace)
 function menuGrid(items) {
     const rows = [];
     for (let i = 0; i < items.length; i += 2) {
@@ -781,7 +781,6 @@ function scheduleReconnect(reasonCode) {
     reconnectAttempts += 1;
     let delayMs = Math.min(2000 * Math.pow(1.5, Math.min(reconnectAttempts - 1, 5)), 15000);
     if (reasonCode === CONFLICT_CODE) {
-        // Lagech reconnect kela tar don bot ekmekanna kadhat rahtat, mhanun thamba
         conflictCount += 1;
         delayMs = Math.min(30000 * conflictCount, 300000);
         console.log(`[${CONFIG.BOT_NAME}] 440: Hi SESSION_ID dusrikade pan chalu aahe (juna deploy / dusra server / PC). Te band kara.`);
@@ -971,7 +970,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
             const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
-            // ".buttons 2" / ".menu 3" pan chalel
             if (["menu", "buttons"].includes(cmd) && /^[234]$/.test(args[0] || "")) cmd += args[0];
             const query = args.join(" ").trim();
 
@@ -1302,11 +1300,14 @@ async function startBot() {
                         `Type *${CONFIG.PREFIX}menu* to start.`,
                     ].join("\n");
 
-                    await buttonJs.send(sock, ownerJid, null, {
-                        imageUrl: CONFIG.STARTUP_IMAGE,
-                        text: caption,
-                        buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
-                    }).catch(() => {});
+                    try {
+                        await sock.sendMessage(ownerJid, {
+                            image: { url: CONFIG.STARTUP_IMAGE },
+                            caption,
+                        });
+                    } catch {
+                        await sock.sendMessage(ownerJid, { text: caption }).catch(() => {});
+                    }
                 }
             }
 
@@ -1325,7 +1326,6 @@ async function startBot() {
                     console.log(`[${CONFIG.BOT_NAME}] Logged out (401). Update SESSION_ID to re-link.`);
                     return;
                 }
-                // 2 minute stable chalalyavar conflict count reset
                 if (openedAt && Date.now() - openedAt > 120000) conflictCount = 0;
                 openedAt = 0;
                 scheduleReconnect(code);
@@ -1348,7 +1348,6 @@ process.on("unhandledRejection", (err) => {
     console.log("[UNHANDLED]", err?.message || err);
 });
 
-// Redeploy veli juna instance lagech session sodto
 function shutdown() {
     shuttingDown = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
