@@ -821,12 +821,12 @@ function buildMenu4() {
 // Short headings for the button menus (max 255 characters)
 function menuTitle(page) {
     const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
-    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
+    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap Now`;
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
     await buttonJs.send(sock, jid, quoted, {
-        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`,
+        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF click now`,
         text: (changed ? `✅ ${changed}\n\n` : "") + buildSettingsText(),
         buttons: buttonJs.buildSettingsButtons(settings),
     });
