@@ -1082,7 +1082,17 @@ function buildMenu() {
     ].join("\n").trim();
 }
 
-// Native WhatsApp Table Menu V2 (image header + real grid table card with pull actions)
+function chunkTableRows(items, cols = 3) {
+    const rows = [];
+    for (let i = 0; i < items.length; i += cols) {
+        const slice = items.slice(i, i + cols);
+        while (slice.length < cols) slice.push("");
+        rows.push(slice.map((cmd) => ({ title: cmd, pull: cmd })));
+    }
+    return rows;
+}
+
+// Native WhatsApp Table Menu V2 (image header + real grid table card with ALL commands & pull actions)
 async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const mb = (b) => Math.round(b / 1024 / 1024);
@@ -1105,32 +1115,46 @@ async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
     } catch {}
 
     const tableRows = [
-        { header: "GENERAL", items: [`${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`, `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`, `${p}runtime`] },
-        { header: "TOGGLES", items: [`${p}autostatusview`, `${p}autodl`, `${p}autoreact`, `${p}alwaysonline`, `${p}autobgm`, `${p}noprefix`, `${p}btnmode`, `${p}setprefix`, `${p}setsudo`] },
-        { header: "MEDIA", items: [`${p}play`, `${p}song`, `${p}ytmp4`, `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}image`, `${p}qr`, `${p}age`] },
-        { header: "SYSTEM", items: [`${p}calc`, `${p}pair`, `${p}connect`, `${p}repo`, `${p}update`, `${p}restart`, "send", "sent", "give"] },
+        {
+            header: "GENERAL",
+            items: [
+                `${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`,
+                `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`,
+                `${p}uptime`, `${p}runtime`,
+            ],
+        },
+        {
+            header: "TOGGLES & ADMIN",
+            items: [
+                `${p}autostatusview`, `${p}alwaysonline`, `${p}autodl`, `${p}autoreact`,
+                `${p}autobgm`, `${p}btnmode`, `${p}setprefix`, `${p}noprefix`,
+                `${p}setsudo`,
+            ],
+        },
+        {
+            header: "MEDIA & TOOLS",
+            items: [
+                `${p}play`, `${p}song`, `${p}ytmp4`, `${p}video`,
+                `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}upload`,
+                `${p}geturl`, `${p}uguu`, `${p}age`, `${p}agecalc`,
+                `${p}agecalculator`, `${p}calc`, `${p}qr`, `${p}image`,
+                `${p}pair`,
+            ],
+        },
+        {
+            header: "SYSTEM & CONNECT",
+            items: [
+                `${p}repo`, `${p}restart`, `${p}update`, `${p}connect`,
+                "rahulaiconnect=", `${p}status`, "send", "sent",
+                "give",
+            ],
+        },
     ];
 
     try {
         const protoRows = tableRows.map((sec) => ({
             title: sec.header,
-            rows: [
-                [
-                    { title: sec.items[0] || "", pull: sec.items[0] || "" },
-                    { title: sec.items[1] || "", pull: sec.items[1] || "" },
-                    { title: sec.items[2] || "", pull: sec.items[2] || "" },
-                ],
-                [
-                    { title: sec.items[3] || "", pull: sec.items[3] || "" },
-                    { title: sec.items[4] || "", pull: sec.items[4] || "" },
-                    { title: sec.items[5] || "", pull: sec.items[5] || "" },
-                ],
-                [
-                    { title: sec.items[6] || "", pull: sec.items[6] || "" },
-                    { title: sec.items[7] || "", pull: sec.items[7] || "" },
-                    { title: sec.items[8] || "", pull: sec.items[8] || "" },
-                ],
-            ],
+            rows: chunkTableRows(sec.items, 3),
         }));
 
         const content = proto.Message.fromObject({
@@ -1172,10 +1196,10 @@ async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
 
     // Fallback if client/Baileys does not render native table
     const grid = [
-        `*GENERAL*`, menuGrid([`${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`, `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`]),
-        `*TOGGLES*`, menuGrid([`${p}autostatusview`, `${p}autodl`, `${p}autoreact`, `${p}alwaysonline`, `${p}autobgm`, `${p}noprefix`, `${p}btnmode`, `${p}setsudo`]),
-        `*MEDIA & TOOLS*`, menuGrid([`${p}play`, `${p}song`, `${p}ytmp4`, `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}image`, `${p}qr`, `${p}age`, `${p}calc`]),
-        `*CONNECT & SYS*`, menuGrid([`${p}pair`, `${p}connect`, `${p}repo`, `${p}update`, `${p}restart`, "send/sent/give"]),
+        `*GENERAL*`, menuGrid([`${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`, `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`, `${p}uptime`, `${p}runtime`]),
+        `*TOGGLES & ADMIN*`, menuGrid([`${p}autostatusview`, `${p}alwaysonline`, `${p}autodl`, `${p}autoreact`, `${p}autobgm`, `${p}btnmode`, `${p}setprefix`, `${p}noprefix`, `${p}setsudo`]),
+        `*MEDIA & TOOLS*`, menuGrid([`${p}play`, `${p}song`, `${p}ytmp4`, `${p}video`, `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}upload`, `${p}geturl`, `${p}uguu`, `${p}age`, `${p}agecalc`, `${p}calc`, `${p}qr`, `${p}image`, `${p}pair`]),
+        `*SYSTEM & CONNECT*`, menuGrid([`${p}repo`, `${p}restart`, `${p}update`, `${p}connect`, "rahulaiconnect=", `${p}status`, "send", "sent", "give"]),
     ].join("\n");
     await sock.sendMessage(remoteJid, { text: grid }, { quoted: msg });
 }
