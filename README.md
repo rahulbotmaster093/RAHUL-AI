@@ -26,7 +26,7 @@
 
 ```text
 [1] PAIR CODE button  →  SESSION_ID copy
-[2] DEPLOY KOYEB      →  SESSION_ID paste करा
+[2] DEPLOY KOYEB      →  SESSION_ID paste now
 [3] Deploy            →  Bot ONLINE ✅
 ```
 
