@@ -16,6 +16,8 @@ import {
     downloadContentFromMessage,
     jidNormalizedUser,
     decryptPollVote,
+    generateWAMessageFromContent,
+    proto,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -1079,71 +1081,101 @@ function buildMenu() {
     ].join("\n").trim();
 }
 
-// Clean WhatsApp-friendly Tables Menu V2 (no line-wrapping box borders)
-function buildMenu2(userName = "USER") {
+// Native WhatsApp Table Menu V2 (image header + real grid table card, with safe text fallback)
+async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
-    const up = formatUptime(Date.now() - startTime);
-    const onOff = (v) => (v ? "ON ✅" : "OFF ❌");
-    const pairsTable = (rows) =>
-        "```\n" +
-        rows.map(([a, b]) => `${String(a).padEnd(15)} │ ${b}`).join("\n") +
-        "\n```";
-
-    return [
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const platform = os.platform() === "linux" ? "Linux" : os.platform();
+    const headerCaption = [
         `*${CONFIG.BOT_NAME}*`,
-        `_Tables Menu V2 · ${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
+        `_v2 · ${settings.mode} mode · ${platform}_`,
         ``,
         `*Owner:* ${CONFIG.OWNER_NAME}`,
         `*User:* ${userName}`,
-        `*Uptime:* ${up}`,
-        `*Prefix:* ${settings.noPrefix ? "NO-PREFIX" : p}`,
+        `*Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
         `*Sessions:* ${extraSockets.size}`,
-        ``,
-        `*MENUS*`,
-        pairsTable([
-            [`${p}menu`, "Classic"],
-            [`${p}menu2`, "Tables V2"],
-            [`${p}menu3`, "Grid"],
-            [`${p}menu4`, "Poll"],
-        ]),
-        `*TOGGLES*`,
-        pairsTable([
-            ["StatusView", `${onOff(settings.autostatusview)} (${p}autostatusview)`],
-            ["AutoDL", `${onOff(settings.autodl)} (${p}autodl)`],
-            ["AutoReact", `${onOff(settings.autoreact)} (${p}autoreact)`],
-            ["Online", `${onOff(settings.alwaysonline)} (${p}alwaysonline)`],
-            ["AutoBGM", `${onOff(settings.autobgm)} (${p}autobgm)`],
-            ["NoPrefix", `${onOff(settings.noPrefix)} (${p}noprefix)`],
-        ]),
-        `*MEDIA & TOOLS*`,
-        pairsTable([
-            [`${p}play / song`, "YT Audio"],
-            [`${p}ytmp4`, "YT Video"],
-            [`${p}mp3`, "Vid -> MP3"],
-            [`${p}ptv`, "Vid -> PTV"],
-            [`${p}tourl`, "Upload URL"],
-            [`${p}image`, "AI Image"],
-            [`${p}qr`, "QR Code"],
-            [`${p}age`, "Age Calc"],
-            [`${p}calc`, "Math Calc"],
-        ]),
-        `*SYSTEM & CONNECT*`,
-        pairsTable([
-            [`${p}settings`, "Panel"],
-            [`${p}mode`, "Public/Priv"],
-            [`${p}setprefix`, "Prefix"],
-            [`${p}setsudo`, "Sudo"],
-            [`${p}btnmode`, "Btn/Num"],
-            [`${p}ping / 2`, "Speed/RAM"],
-            [`${p}runtime`, "System"],
-            [`${p}pair`, "Pair Code"],
-            [`${p}connect`, "Multi-Sess"],
-            [`${p}repo`, "GitHub"],
-            [`${p}update`, "Pull Repo"],
-            [`${p}restart`, "Reboot"],
-            ["send/sent/give", "Status Rep"],
-        ]),
     ].join("\n");
+
+    try {
+        await sock.sendMessage(remoteJid, {
+            image: { url: CONFIG.MENU_IMAGE },
+            caption: headerCaption,
+        }, { quoted: msg });
+    } catch {}
+
+    const tableRows = [
+        { header: "GENERAL", items: [`${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`, `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`, `${p}runtime`] },
+        { header: "TOGGLES", items: [`${p}autostatusview`, `${p}autodl`, `${p}autoreact`, `${p}alwaysonline`, `${p}autobgm`, `${p}noprefix`, `${p}btnmode`, `${p}setprefix`, `${p}setsudo`] },
+        { header: "MEDIA", items: [`${p}play`, `${p}song`, `${p}ytmp4`, `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}image`, `${p}qr`, `${p}age`] },
+        { header: "SYSTEM", items: [`${p}calc`, `${p}pair`, `${p}connect`, `${p}repo`, `${p}update`, `${p}restart`, "send", "sent", "give"] },
+    ];
+
+    try {
+        const protoRows = tableRows.map((sec) => ({
+            title: sec.header,
+            rows: [
+                [
+                    sec.items[0] || "",
+                    sec.items[1] || "",
+                    sec.items[2] || "",
+                ],
+                [
+                    sec.items[3] || "",
+                    sec.items[4] || "",
+                    sec.items[5] || "",
+                ],
+                [
+                    sec.items[6] || "",
+                    sec.items[7] || "",
+                    sec.items[8] || "",
+                ],
+            ],
+        }));
+
+        const content = proto.Message.fromObject({
+            interactiveMessage: {
+                header: {
+                    title: `${CONFIG.BOT_NAME} · ${settings.mode} mode`,
+                    hasMediaAttachment: false,
+                },
+                body: {
+                    text: `Prefix: ${settings.noPrefix ? "NO-PREFIX" : p} · Uptime: ${formatUptime(Date.now() - startTime)}`,
+                },
+                footer: {
+                    text: `${CONFIG.OWNER_NAME} · Table`,
+                },
+                nativeFlowMessage: {
+                    buttons: [
+                        {
+                            name: "table",
+                            buttonParamsJson: JSON.stringify({
+                                title: `${CONFIG.BOT_NAME} MENU`,
+                                rows: protoRows,
+                            }),
+                        },
+                    ],
+                },
+            },
+        });
+
+        const waMsg = generateWAMessageFromContent(remoteJid, content, {
+            userJid: jidNormalizedUser(sock.user?.id || "0@s.whatsapp.net"),
+            quoted: msg,
+        });
+        await sock.relayMessage(remoteJid, waMsg.message, { messageId: waMsg.key.id });
+        return;
+    } catch (err) {
+        console.log("[MENU2] Native table fallback:", err?.message || err);
+    }
+
+    // Fallback if client/Baileys does not render native table
+    const grid = [
+        `*GENERAL*`, menuGrid([`${p}menu`, `${p}menu2`, `${p}menu3`, `${p}menu4`, `${p}settings`, `${p}mode`, `${p}ping`, `${p}ping2`]),
+        `*TOGGLES*`, menuGrid([`${p}autostatusview`, `${p}autodl`, `${p}autoreact`, `${p}alwaysonline`, `${p}autobgm`, `${p}noprefix`, `${p}btnmode`, `${p}setsudo`]),
+        `*MEDIA & TOOLS*`, menuGrid([`${p}play`, `${p}song`, `${p}ytmp4`, `${p}mp3`, `${p}ptv`, `${p}tourl`, `${p}image`, `${p}qr`, `${p}age`, `${p}calc`]),
+        `*CONNECT & SYS*`, menuGrid([`${p}pair`, `${p}connect`, `${p}repo`, `${p}update`, `${p}restart`, "send/sent/give"]),
+    ].join("\n");
+    await sock.sendMessage(remoteJid, { text: grid }, { quoted: msg });
 }
 
 function buildMenu4() {
@@ -1614,17 +1646,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu2": {
-                    await buttonJs.send(sock, remoteJid, msg, {
-                        imageUrl: CONFIG.MENU_IMAGE,
-                        list: true,
-                        forceImageCaption: true,
-                        text: buildMenu2(msg.pushName || senderJid.split("@")[0]),
-                        buttons: [
-                            { id: "cmd_menu", text: "✦ Menu V1" },
-                            { id: "cmd_menu3", text: "📋 Menu V3" },
-                            { id: "cmd_settings", text: "⚙️ Settings" },
-                        ],
-                    });
+                    await sendWhatsAppTableMenu(sock, remoteJid, msg, msg.pushName || senderJid.split("@")[0]);
                     break;
                 }
 
