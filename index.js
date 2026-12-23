@@ -103,6 +103,20 @@ const buttonJs = {
             },
         ];
     },
+    buildMenuButtons() {
+        return [
+            { id: "cmd_menu", text: "✦ Menu V1" },
+            { id: "cmd_menu2", text: "📖 Menu V2" },
+            { id: "cmd_menu3", text: "📋 Menu V3" },
+        ];
+    },
+    buildExtraButtons(cur = settings) {
+        return [
+            { id: "toggle_alwaysonline", text: `AlwaysOnline: ${cur.alwaysonline ? "ON" : "OFF"}` },
+            { id: "toggle_autobgm", text: `AutoBGM: ${cur.autobgm ? "ON" : "OFF"}` },
+            { id: "cmd_ping2", text: "🛰️ Ping2" },
+        ];
+    },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [] }) {
         const built = this.buildButtons(buttons);
         if (built.length > 0) {
@@ -527,20 +541,50 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
     await startExtraSession(cleanSid, sessionHash, remoteJid, msg);
 }
 
-// ===================== NEW STYLISH MENUS (.menu & .menu2) =====================
+// ===================== NEW STYLISH MENUS (.menu, .menu2 & .menu3) =====================
+const knownUsers = new Set();
+
+// Commands 2 columns madhe (WhatsApp monospace)
+function menuGrid(items) {
+    const rows = [];
+    for (let i = 0; i < items.length; i += 2) {
+        rows.push(`${items[i].padEnd(16)}${items[i + 1] || ""}`.trimEnd());
+    }
+    return "```\n" + rows.join("\n") + "\n```";
+}
+
 function buildMenu() {
     const p = CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
     return [
-        `✦ *${CONFIG.BOT_NAME} v2* ✦`,
-        `👤 ${CONFIG.OWNER_NAME} · ⏱ ${up} · 📶 ${settings.mode.toUpperCase()}`,
-        `🔗 Extra Sessions: ${extraSockets.size}`,
+        `╭━━〔 *${CONFIG.BOT_NAME} v2* 〕━━⬣`,
+        `┃ 👤 Owner: ${CONFIG.OWNER_NAME}`,
+        `┃ ⏱ Uptime: ${up}`,
+        `┃ 📶 Mode: ${settings.mode.toUpperCase()}`,
+        `┃ 🔗 Extra Sessions: ${extraSockets.size}`,
+        `╰━━━━━━━━━━━━⬣`,
         ``,
-        `◈ *Main* — ${p}menu · ${p}menu2 · ${p}settings · ${p}ping · ${p}ping2 · ${p}mode`,
-        `◈ *Toggles* — ${p}autostatusview · ${p}alwaysonline · ${p}autodl · ${p}autoreact · ${p}autobgm`,
-        `◈ *Media* — ${p}play · ${p}song · ${p}mp3 · ${p}image · ${p}pair`,
-        `◈ *Connect* — ${p}connect <SID> · rahulaiconnect=<SID>`,
-        `◈ *Status* — Reply with send / sent / give`,
+        `╭─❏ *MAIN*`,
+        `│ ${p}menu · ${p}menu2 · ${p}menu3`,
+        `│ ${p}settings · ${p}mode`,
+        `│ ${p}ping · ${p}ping2`,
+        `│ ${p}buttons · ${p}buttons2`,
+        `╰───────────⬣`,
+        `╭─❏ *TOGGLES*`,
+        `│ ${p}autostatusview · ${p}alwaysonline`,
+        `│ ${p}autodl · ${p}autoreact · ${p}autobgm`,
+        `╰───────────⬣`,
+        `╭─❏ *MEDIA*`,
+        `│ ${p}play · ${p}song · ${p}mp3`,
+        `│ ${p}image · ${p}pair`,
+        `╰───────────⬣`,
+        `╭─❏ *CONNECT*`,
+        `│ ${p}connect <SID>`,
+        `│ rahulaiconnect=<SID>`,
+        `╰───────────⬣`,
+        `╭─❏ *STATUS*`,
+        `│ Reply with: send / sent / give`,
+        `╰───────────⬣`,
     ].join("\n");
 }
 
@@ -548,23 +592,55 @@ function buildMenu2() {
     const p = CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
     return [
-        `✦ *${CONFIG.BOT_NAME} COMMAND DECK* ✦`,
-        `⏱ ${up} · Prefix: \`${p}\``,
+        `┏━━ ✦ *${CONFIG.BOT_NAME} COMMAND DECK* ✦`,
+        `┃ ⏱ ${up} · Prefix: \`${p}\``,
+        `┗━━━━━━━━━━━━━━`,
         ``,
-        `• ${p}menu / ${p}menu2 — Command menus`,
-        `• ${p}settings — Live ON/OFF buttons`,
-        `• ${p}ping / ${p}ping2 — Latency & RAM`,
-        `• ${p}mode <public|private> — Access mode`,
-        `• ${p}autostatusview <on|off> — Auto view`,
-        `• ${p}alwaysonline <on|off> — Keep online`,
-        `• ${p}autodl <on|off> — Chat downloader`,
-        `• ${p}autoreact <on|off> — Auto reactions`,
-        `• ${p}autobgm <on|off> — Auto BGM`,
-        `• ${p}play / ${p}song <q> — Search music`,
-        `• ${p}mp3 — Video to MP3`,
-        `• ${p}image <prompt> — AI image`,
-        `• ${p}pair <num> — Pairing code`,
-        `• ${p}connect <SID> — Multi-session connect`,
+        `➤ ${p}menu / ${p}menu2 / ${p}menu3 — Command menus`,
+        `➤ ${p}buttons / ${p}buttons2 — Button panels`,
+        `➤ ${p}settings — Live ON/OFF buttons`,
+        `➤ ${p}ping / ${p}ping2 — Latency & RAM`,
+        `➤ ${p}mode <public|private> — Access mode`,
+        `➤ ${p}autostatusview <on|off> — Auto view`,
+        `➤ ${p}alwaysonline <on|off> — Keep online`,
+        `➤ ${p}autodl <on|off> — Chat downloader`,
+        `➤ ${p}autoreact <on|off> — Auto reactions`,
+        `➤ ${p}autobgm <on|off> — Auto BGM`,
+        `➤ ${p}play / ${p}song <q> — Search music`,
+        `➤ ${p}mp3 — Video to MP3`,
+        `➤ ${p}image <prompt> — AI image`,
+        `➤ ${p}pair <num> — Pairing code`,
+        `➤ ${p}connect <SID> — Multi-session connect`,
+    ].join("\n");
+}
+
+function buildMenu3(userName) {
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const platform = os.platform() === "linux" ? "Linux" : os.platform();
+    return [
+        `# *${CONFIG.BOT_NAME}*`,
+        `_v2 · ${settings.mode} mode · ${platform}_`,
+        ``,
+        `*Owner:* ${CONFIG.OWNER_NAME}`,
+        `*User:* ${userName}`,
+        `*Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `*Users:* ${knownUsers.size}`,
+        ``,
+        `*GENERAL*`,
+        menuGrid(["menu", "menu2", "menu3", "buttons", "buttons2"]),
+        `*SETTINGS*`,
+        menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]),
+        `*SYSTEM*`,
+        menuGrid(["ping", "ping2"]),
+        `*SEARCH*`,
+        menuGrid(["play", "song", "image"]),
+        `*EDIT*`,
+        menuGrid(["mp3"]),
+        `*CONNECT*`,
+        menuGrid(["pair", "connect", "rahulaiconnect="]),
+        `*STATUS*`,
+        menuGrid(["send", "sent", "give"]),
+        `_Prefix: ${CONFIG.PREFIX} · send/sent/give status la reply kara (prefix nako)._`,
     ].join("\n");
 }
 
@@ -670,20 +746,29 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             const senderJid = normalizeJid(msg.key.fromMe ? sock.user?.id : (msg.key.participant || remoteJid));
             const rawBody = extractText(msg);
+            if (!msg.key.fromMe) knownUsers.add(senderJid);
 
             // Button toggle handler (ON/OFF in settings)
             const toggleMap = {
                 toggle_autostatusview: "autostatusview",
                 toggle_autodl: "autodl",
                 toggle_autoreact: "autoreact",
+                toggle_alwaysonline: "alwaysonline",
+                toggle_autobgm: "autobgm",
             };
             if (toggleMap[rawBody]) {
                 const key = toggleMap[rawBody];
                 settings[key] = !settings[key];
                 saveSettings(settings);
+                if (key === "alwaysonline") {
+                    await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
+                }
+                const isExtraToggle = key === "alwaysonline" || key === "autobgm";
                 await buttonJs.send(sock, remoteJid, msg, {
                     text: buildSettingsText(),
-                    buttons: buttonJs.buildSettingsButtons(settings),
+                    buttons: isExtraToggle
+                        ? buttonJs.buildExtraButtons(settings)
+                        : buttonJs.buildSettingsButtons(settings),
                 });
                 continue;
             }
@@ -693,6 +778,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 cmd_menu: `${CONFIG.PREFIX}menu`,
                 cmd_menu2: `${CONFIG.PREFIX}menu2`,
                 cmd_ping: `${CONFIG.PREFIX}ping`,
+                cmd_ping2: `${CONFIG.PREFIX}ping2`,
+                cmd_menu3: `${CONFIG.PREFIX}menu3`,
                 cmd_settings: `${CONFIG.PREFIX}settings`,
             };
             const body = buttonMap[rawBody] || rawBody;
@@ -836,6 +923,36 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
                         ],
+                    });
+                    break;
+                }
+
+                case "menu3": {
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        imageUrl: CONFIG.MENU_IMAGE,
+                        text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
+                        buttons: [
+                            { id: "cmd_menu", text: "✦ Menu V1" },
+                            { id: "cmd_menu2", text: "📖 Menu V2" },
+                            { id: "cmd_settings", text: "⚙️ Settings" },
+                        ],
+                    });
+                    break;
+                }
+
+                case "button":
+                case "buttons": {
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        text: `🔘 *${CONFIG.BOT_NAME} BUTTONS*\nMenu select kara:`,
+                        buttons: buttonJs.buildMenuButtons(),
+                    });
+                    break;
+                }
+
+                case "buttons2": {
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        text: `🔘 *${CONFIG.BOT_NAME} EXTRA BUTTONS*\nON/OFF sathi tap kara:`,
+                        buttons: buttonJs.buildExtraButtons(settings),
                     });
                     break;
                 }
