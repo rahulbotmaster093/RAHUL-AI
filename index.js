@@ -111,12 +111,15 @@ function menuButtons() {
     ];
 }
 
-async function sendPollButtons(sock, jid, options) {
+async function sendPollButtons(sock, jid, options, pollTitle = null) {
     const list = options.slice(0, 12);
-    // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
-        poll: { name: `👇 ${CONFIG.BOT_NAME} - Button tap kara`, values: list.map((o) => o.text), selectableCount: 1 },
+        poll: {
+            name: pollTitle || `👇 ${CONFIG.BOT_NAME} - Button tap kara`,
+            values: list.map((o) => o.text),
+            selectableCount: 1,
+        },
     });
     const secret = sent?.message?.messageContextInfo?.messageSecret;
     if (sent?.key?.id && secret) {
@@ -140,7 +143,6 @@ function readPollTap(sock, msg) {
         ? me
         : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt]);
 
-    // WhatsApp may use phone-number or LID ids, so try each pair
     for (const pollCreatorJid of creators) {
         for (const voterJid of voters) {
             try {
@@ -215,6 +217,23 @@ const buttonJs = {
     },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
+        const isMenuPayload = Boolean(list);
+
+        // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu)
+        if (settings.buttons && isMenuPayload) {
+            try {
+                return await sendPollButtons(
+                    sock,
+                    jid,
+                    menuButtons(),
+                    `⚡ ${CONFIG.BOT_NAME} MENU (${settings.mode.toUpperCase()})`
+                );
+            } catch (err) {
+                console.log("[BUTTONS] Poll menu send failed:", err?.message || err);
+            }
+        }
+
+        // btnmode OFF: send new-style numbered menu (with optional image)
         const options = settings.buttons
             ? []
             : list
@@ -237,9 +256,9 @@ const buttonJs = {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
         }
-        if (settings.buttons && (list || buttons.length)) {
+        if (settings.buttons && !isMenuPayload && buttons.length) {
             try {
-                await sendPollButtons(sock, jid, list ? menuButtons() : buttons);
+                await sendPollButtons(sock, jid, buttons);
             } catch (err) {
                 console.log("[BUTTONS] Poll send failed:", err?.message || err);
             }
@@ -259,7 +278,7 @@ function getStartupKey(ownerJid) {
 function claimStartupMessageSlot(ownerJid) {
     if (!ownerJid || startupSentGlobal) return false;
     const key = getStartupKey(ownerJid);
-    startupSentGlobal = true; // atomic in-memory claim per process boot
+    startupSentGlobal = true;
 
     try {
         ensureDir(path.dirname(CONFIG.STARTUP_LOCK_FILE));
@@ -303,7 +322,7 @@ function printLedBanner(frame = 0, statusLabel = null) {
         `${c2}${BOLD}║  ${c3}██████╗  █████╗ ██╗  ██╗██╗   ██╗██╗      █████╗ ██╗${c2}  ║${RESET}`,
         `${c2}${BOLD}║  ${c3}██╔══██╗██╔══██╗██║  ██║██║   ██║██║     ██╔══██╗██║${c2}  ║${RESET}`,
         `${c3}${BOLD}║  ${c1}██████╔╝███████║███████║██║   ██║██║     ███████║██║${c3}  ║${RESET}`,
-        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██╔══██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
+        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██║  ██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}██║  ██║██║  ██║██║  ██║╚██████╔╝███████╗██║  ██║██║${c1}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝${c1}  ║${RESET}`,
         `${c2}${BOLD}║   OWNER: ${CONFIG.OWNER_NAME.padEnd(16)} STATUS: ${stateText}   ║${RESET}`,
@@ -436,40 +455,84 @@ function convertVideoToMp3(inputBuffer) {
 }
 
 // ===================== YTS2, YTDL, TOURL & AGE HELPERS =====================
+function pickFirstVideoItem(data) {
+    const candidates = [
+        data?.results,
+        data?.data?.results,
+        data?.data?.videos,
+        data?.data?.items,
+        data?.data,
+        data?.videos,
+        data?.items,
+        Array.isArray(data) ? data : null,
+    ];
+    for (const arr of candidates) {
+        if (Array.isArray(arr) && arr.length > 0) {
+            const found = arr.find((x) => x && (x.url || x.link || x.watchUrl || x.watch_url || x.videoId || x.id));
+            if (found) return found;
+        }
+    }
+    return data?.result || data?.data || null;
+}
+
 async function searchYouTubeYts2(query) {
     const url = `${CONFIG.YTS_API_URL}${encodeURIComponent(query)}`;
-    const r = await fetch(url);
+    const r = await fetch(url, { headers: { Accept: "application/json" } });
     const data = await r.json().catch(() => ({}));
-    const list = Array.isArray(data?.results)
-        ? data.results
-        : Array.isArray(data?.data)
-            ? data.data
-            : Array.isArray(data)
-                ? data
-                : [];
-    const top = list[0] || data?.result || data;
-    const videoUrl = top?.url || top?.link || top?.watchUrl || (top?.videoId ? `https://youtu.be/${top.videoId}` : "");
+    const top = pickFirstVideoItem(data);
+
+    let videoUrl =
+        top?.url ||
+        top?.link ||
+        top?.watchUrl ||
+        top?.watch_url ||
+        top?.video_url ||
+        "";
+
+    const rawId = top?.videoId || top?.video_id || (typeof top?.id === "string" && !top.id.includes("/") ? top.id : "");
+    if (!videoUrl && rawId) {
+        videoUrl = `https://www.youtube.com/watch?v=${rawId}`;
+    }
+
+    // Fallback search if yts2 returns empty array
+    if (!videoUrl) {
+        try {
+            const fbRes = await fetch(`https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`);
+            const fbJson = await fbRes.json().catch(() => ({}));
+            const fbTop = pickFirstVideoItem(fbJson);
+            if (fbTop?.url || fbTop?.videoId) {
+                return {
+                    title: fbTop.title || query,
+                    url: fbTop.url || `https://www.youtube.com/watch?v=${fbTop.videoId}`,
+                    duration: fbTop.timestamp || fbTop.duration || "",
+                    author: fbTop.author?.name || fbTop.channel || "",
+                    thumbnail: fbTop.thumbnail || fbTop.image || "",
+                };
+            }
+        } catch {}
+    }
+
     return {
-        title: top?.title || query,
+        title: top?.title || top?.name || query,
         url: videoUrl,
-        duration: top?.timestamp || top?.duration || "",
-        author: top?.author?.name || top?.channel || top?.uploader || "",
-        thumbnail: top?.thumbnail || top?.image || "",
+        duration: top?.timestamp || top?.duration || top?.length || "",
+        author: top?.author?.name || top?.channel?.name || top?.channel || top?.uploader || "",
+        thumbnail: top?.thumbnail || top?.image || top?.cover || "",
     };
 }
 
 async function fetchAbzYtDownload(ytUrl) {
     const endpoint = `${CONFIG.YTDL_API_URL}${encodeURIComponent(ytUrl)}`;
-    const r = await fetch(endpoint);
+    const r = await fetch(endpoint, { headers: { Accept: "application/json" } });
     const json = await r.json().catch(() => ({}));
     const d = json?.data || json?.result || json || {};
 
     const audioUrl =
-        d?.audio || d?.mp3 || d?.audioUrl || d?.audio_url ||
+        d?.audio || d?.mp3 || d?.audioUrl || d?.audio_url || d?.download_audio ||
         (Array.isArray(d?.audios) ? d.audios[0]?.url : "") || "";
 
     const videoUrl =
-        d?.video || d?.mp4 || d?.videoUrl || d?.video_url || d?.url ||
+        d?.video || d?.mp4 || d?.videoUrl || d?.video_url || d?.download_url || d?.url ||
         (Array.isArray(d?.formats)
             ? (d.formats.find((f) => f?.url && /mp4|video/i.test(f?.mimeType || f?.type || ""))?.url || d.formats[0]?.url)
             : "") || "";
@@ -1225,7 +1288,15 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     settings.buttons = stateArg === "on";
                     saveSettings(settings);
                     await reply(`✅ Buttons *${stateArg.toUpperCase()}*`);
-                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons());
+                    if (settings.buttons) {
+                        await sendPollButtons(sock, remoteJid, menuButtons(), `⚡ ${CONFIG.BOT_NAME} MENU`);
+                    } else {
+                        await buttonJs.send(sock, remoteJid, msg, {
+                            imageUrl: CONFIG.MENU_IMAGE,
+                            list: true,
+                            text: buildMenu(),
+                        });
+                    }
                     break;
                 }
 
