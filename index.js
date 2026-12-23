@@ -77,6 +77,11 @@ let keepAliveTimer = null;
 let activeSock = null;
 let startupSentGlobal = false;
 const viewedStatusIds = new Set();
+// 440 = same session dusrikade connect jhali (connection replaced)
+const CONFLICT_CODE = 440;
+let conflictCount = 0;
+let openedAt = 0;
+let shuttingDown = false;
 
 // Unlimited additional linked sockets (primary activeSock stays untouched)
 const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessionId }
@@ -562,9 +567,10 @@ async function startExtraSession(sessionId, sessionHash, notifyJid = null, reply
                 extraSockets.delete(sessionHash);
                 return;
             }
+            if (shuttingDown) return;
             entry.reconnectTimer = setTimeout(() => {
                 startExtraSession(sessionId, sessionHash).catch(() => {});
-            }, 5000);
+            }, code === CONFLICT_CODE ? 120000 : 5000);
         }
     });
 
@@ -591,6 +597,14 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
             text: `✅ *${CONFIG.BOT_NAME} PRIMARY CONNECTED*`,
         }, { quoted: msg });
         startBot().catch(() => {});
+        return;
+    }
+
+    // Primary chi session parat connect keli tar 440 error yeto
+    if (cleanSid === CONFIG.SESSION_ID) {
+        await sock.sendMessage(remoteJid, {
+            text: "✅ Hi session aadhich connected aahe.",
+        }, { quoted: msg });
         return;
     }
 
@@ -763,9 +777,15 @@ async function fetchMediaFromUrl(url) {
 
 // ===================== RECONNECT & KEEPALIVE =====================
 function scheduleReconnect(reasonCode) {
-    if (reconnectTimer) return;
+    if (reconnectTimer || shuttingDown) return;
     reconnectAttempts += 1;
-    const delayMs = Math.min(2000 * Math.pow(1.5, Math.min(reconnectAttempts - 1, 5)), 15000);
+    let delayMs = Math.min(2000 * Math.pow(1.5, Math.min(reconnectAttempts - 1, 5)), 15000);
+    if (reasonCode === CONFLICT_CODE) {
+        // Lagech reconnect kela tar don bot ekmekanna kadhat rahtat, mhanun thamba
+        conflictCount += 1;
+        delayMs = Math.min(30000 * conflictCount, 300000);
+        console.log(`[${CONFIG.BOT_NAME}] 440: Hi SESSION_ID dusrikade pan chalu aahe (juna deploy / dusra server / PC). Te band kara.`);
+    }
     console.log(`[${CONFIG.BOT_NAME}] Reconnecting in ${Math.round(delayMs / 1000)}s (code: ${reasonCode}, attempt: ${reconnectAttempts})`);
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -1257,6 +1277,7 @@ async function startBot() {
 
             if (connection === "open") {
                 isConnected = true;
+                openedAt = Date.now();
                 isStarting = false;
                 reconnectAttempts = 0;
                 if (reconnectTimer) {
@@ -1304,6 +1325,9 @@ async function startBot() {
                     console.log(`[${CONFIG.BOT_NAME}] Logged out (401). Update SESSION_ID to re-link.`);
                     return;
                 }
+                // 2 minute stable chalalyavar conflict count reset
+                if (openedAt && Date.now() - openedAt > 120000) conflictCount = 0;
+                openedAt = 0;
                 scheduleReconnect(code);
             }
         });
@@ -1323,6 +1347,20 @@ process.on("uncaughtException", (err) => {
 process.on("unhandledRejection", (err) => {
     console.log("[UNHANDLED]", err?.message || err);
 });
+
+// Redeploy veli juna instance lagech session sodto
+function shutdown() {
+    shuttingDown = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    for (const { sock, reconnectTimer: t } of extraSockets.values()) {
+        if (t) clearTimeout(t);
+        try { sock.ws?.close(); } catch {}
+    }
+    try { activeSock?.ws?.close(); } catch {}
+    setTimeout(() => process.exit(0), 1000);
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
 
 startHealthServer();
 printLedBanner(0, "BOOTING");
