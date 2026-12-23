@@ -9,26 +9,33 @@
 </p>
 
 <p align="center">
-  <a href="https://rahul-ai-pair.onrender.com/">🔗 Session Pair Portal</a>
+  <a href="https://rahul-ai-pair.onrender.com/">
+    <img src="https://img.shields.io/badge/Pair%20Site-Open%20Generator-00C853?style=for-the-badge&logo=whatsapp&logoColor=white" alt="Pair Site" />
+  </a>
 </p>
+
+<p align="center">
+  <a href="https://app.koyeb.com/deploy?name=rahul-ai&type=git&repository=rahulbotmaster093%2FRAHUL-AI&branch=main&builder=dockerfile&instance_type=free&regions=fra&instances_min=0&autoscaling_sleep_idle_delay=3900&env%5BSESSION_ID%5D=RAHUL-AI%7EJ7gD2QLD%23AVPmSIZiX2e1XaspmCcgICnmf5dyD2JwSoLUColUm4s&env%5BPREFIX%5D=.&env%5BAUTO_READ_STATUS%5D=true">
+    <img src="https://www.koyeb.com/static/images/deploy/button.svg" alt="Deploy to Koyeb" />
+  </a>
+</p>
+
+---
+
+## 🔗 Session & Pairing
+
+* **Pair Site:** [https://rahul-ai-pair.onrender.com/](https://rahul-ai-pair.onrender.com/)
+* **WhatsApp Command:** `.pair <number>`
+* **Multi-Session Connect:** `.connect <SESSION_ID>` or `rahulaiconnect=<SESSION_ID>` (primary session stays active)
 
 ---
 
 ## ✨ Highlights
 
-* **Unlimited Multi-Session Connect:** `rahulaiconnect=<SESSION_ID>` or `.connect <SESSION_ID>` links new sessions into isolated folders (`rahul-ai-sessions/<hash>`) **without** wiping or stopping the primary owner session.
-* **Interactive Button / Card Helper:** Inline `button.js`-style builder with ON/OFF toggle buttons in `.settings` and quick-action buttons on `.menu`, `.menu2`, `.ping`, and `.pair`.
+* **Unlimited Multi-Session Connect:** Links extra sessions into isolated folders (`rahul-ai-sessions/<hash>`) without stopping the primary owner session.
+* **Interactive Buttons (`buttonJs`):** `.menu`, `.menu2`, `.settings` (with live ON/OFF toggles), `.ping`, and `.pair`.
 * **Status & Media Automation:** Auto status view, status reply downloader (`send` / `sent` / `give` → video/image + MP3), chat-only `AutoDL`, `AutoReact`, and `AutoBGM`.
 * **One-Time Startup Lock:** SHA-256 lock prevents duplicate `RAHUL AI IS ONLINE` messages on reconnects.
-
----
-
-## 🔐 Session Pairing
-
-Generate your `SESSION_ID` from the official portal:
-
-* **Pair Website:** [https://rahul-ai-pair.onrender.com/](https://rahul-ai-pair.onrender.com/)
-* **API Endpoint:** `https://rahul-ai-pair.onrender.com/pair`
 
 ---
 
@@ -59,3 +66,5 @@ Generate your `SESSION_ID` from the official portal:
 SESSION_ID=RAHUL-AI~your_primary_session_here
 PAIR_API_URL=[https://rahul-ai-pair.onrender.com/pair](https://rahul-ai-pair.onrender.com/pair)
 PORT=8000
+AUTO_READ_STATUS=true
+PREFIX=.
