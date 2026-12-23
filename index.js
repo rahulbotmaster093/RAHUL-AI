@@ -324,32 +324,44 @@ const buttonJs = {
         ];
     },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "", page = 1 }) {
-        // Buttons ON: one single message (poll), the menu text is its heading
-        const heading = title || text;
-        if (settings.buttons && (list || buttons.length) && heading.length <= 255) {
-            try {
-                return await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading);
-            } catch (err) {
-                console.log("[BUTTONS] Poll send failed:", err?.message || err);
-            }
-        }
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const options = list
-                ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
-                : buttons;
-        const numbered = options.length
-            ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
-            : `${text}\n\n_${foot}_`;
+            ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
+            : buttons;
+
+        const fullCaption = [
+            title ? `*${title}*` : "",
+            text || "",
+            !settings.buttons && options.length
+                ? `*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
+                : "",
+            `_${foot}_`,
+        ].filter(Boolean).join("\n\n");
+
         const opts = quoted ? { quoted } : undefined;
         let sent;
         if (imageUrl) {
             try {
-                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: numbered }, opts);
+                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: fullCaption }, opts);
             } catch (err) {
                 console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
             }
         }
-        if (!sent) sent = await sock.sendMessage(jid, { text: numbered }, opts);
+        if (!sent) {
+            sent = await sock.sendMessage(jid, { text: fullCaption }, opts);
+        }
+
+        if (settings.buttons && (list || buttons.length)) {
+            const heading = title || `${CONFIG.BOT_NAME} Quick Actions`;
+            if (heading.length <= 255) {
+                try {
+                    await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading);
+                } catch (err) {
+                    console.log("[BUTTONS] Poll send failed:", err?.message || err);
+                }
+            }
+        }
+
         if (sent?.key?.id && options.length) {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
@@ -1029,89 +1041,9 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
-// ===================== TABLE MENU (rich response) =====================
-// Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
-async function sendTableMenu(sock, jid, userName) {
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    const header = [
-        `# ${CONFIG.BOT_NAME}`,
-        `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()} · ${formatUptime(Date.now() - startTime)}_`,
-        ``,
-        `**Owner:** ${CONFIG.OWNER_NAME}`,
-        `**User:** ${userName}`,
-        `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
-        `**Users:** ${knownUsers.size}`,
-    ].join("\n");
-    const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
-        ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
-        ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA", ["play", "song", "songinfo", "mp3", "image"]],
-        ["API & CMD", ["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"]],
-        ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
-        ["STATUS REPLY", ["send", "sent", "give"]],
-    ];
-
-    const submessages = [{ messageType: 2, messageText: header }];
-    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
-    for (const [title, list] of groups) {
-        const rows = [[title, "", ""]];
-        for (let i = 0; i < list.length; i += 3) {
-            rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
-        }
-        submessages.push({
-            messageType: 4,
-            tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) },
-        });
-        primitives.push({
-            rows: rows.map((cells, i) => ({ is_header: i === 0, cells })),
-            __typename: "GenATableUXPrimitive",
-        });
-    }
-    const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
-    submessages.push({ messageType: 2, messageText: footer });
-    primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
-
-    const data = Buffer.from(JSON.stringify({
-        response_id: crypto.randomUUID(),
-        sections: primitives.map((primitive) => ({
-            view_model: { primitive, __typename: "GenAISingleLayoutViewModel" },
-        })),
-    }));
-    const content = {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        botForwardedMessage: {
-            message: {
-                richResponseMessage: {
-                    messageType: 1,
-                    submessages,
-                    unifiedResponse: { data },
-                    contextInfo: {
-                        isForwarded: true,
-                        forwardingScore: 1,
-                        forwardOrigin: 4,
-                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
-                    },
-                },
-            },
-        },
-    };
-
-    try {
-        // old Baileys versions silently drop unknown fields, so check before sending
-        const message = proto.Message.fromObject(content);
-        const check = proto.Message.decode(proto.Message.encode(message).finish());
-        if (!check.botForwardedMessage?.message?.richResponseMessage?.submessages?.length) {
-            console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
-            return false;
-        }
-        await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE } }).catch(() => {});
-        await sock.relayMessage(jid, message, {});
-        return true;
-    } catch (err) {
-        console.log("[TABLE] Send failed:", err?.message || err);
-        return false;
-    }
+// Disabled: WhatsApp marks unofficial botForwardedMessage/richResponseMessage as unverified media.
+async function sendTableMenu(_sock, _jid, _userName) {
+    return false;
 }
 
 function buildMenu() {
@@ -1667,7 +1599,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu": {
-                    if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
@@ -1695,7 +1626,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu3": {
-                    if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
