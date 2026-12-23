@@ -30,6 +30,11 @@ const CONFIG = {
     // Session is kept strictly in environment variables (never hardcoded in source)
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
+    API_KEY: String(
+        process.env.API_KEY ||
+        process.env.SONG_API_KEY ||
+        "sk_live_49ecac3166614211d1632621bf8e796b98e8316565bc9655ba579d3715adc165"
+    ).trim(),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
     API_CONFIG_FILE: path.join(os.tmpdir(), "rahul-ai-apis.json"),
     CUSTOM_CMDS_FILE: path.join(os.tmpdir(), "rahul-ai-custom-cmds.json"),
@@ -518,13 +523,72 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
+function convertAudioBufferToMp3(inputBuffer) {
+    return new Promise((resolve) => {
+        const tmpIn = path.join(os.tmpdir(), `rahul-aud-${Date.now()}-${Math.random().toString(36).slice(2)}.bin`);
+        const tmpOut = path.join(os.tmpdir(), `rahul-aud-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
+        fs.writeFileSync(tmpIn, inputBuffer);
+
+        const proc = spawn("ffmpeg", [
+            "-y",
+            "-i", tmpIn,
+            "-vn",
+            "-acodec", "libmp3lame",
+            "-ab", "128k",
+            tmpOut,
+        ]);
+
+        proc.on("error", () => {
+            try { fs.unlinkSync(tmpIn); } catch {}
+            resolve(null);
+        });
+
+        proc.on("close", (code) => {
+            try { fs.unlinkSync(tmpIn); } catch {}
+            if (code === 0 && fs.existsSync(tmpOut)) {
+                const buf = fs.readFileSync(tmpOut);
+                try { fs.unlinkSync(tmpOut); } catch {}
+                resolve(buf);
+            } else {
+                try { fs.unlinkSync(tmpOut); } catch {}
+                resolve(null);
+            }
+        });
+    });
+}
+
+function getApiAuthHeaders() {
+    const key = String(CONFIG.API_KEY || "").trim();
+    if (!key) return {};
+    return {
+        Authorization: `Bearer ${key}`,
+        "x-api-key": key,
+    };
+}
+
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const res = await fetch(url, { ...options, signal: controller.signal });
+        const res = await fetch(url, {
+            headers: {
+                Accept: "application/json, text/plain, */*",
+                "User-Agent": "Mozilla/5.0 (compatible; RahulAI/1.0)",
+                ...getApiAuthHeaders(),
+                ...(options.headers || {}),
+            },
+            ...options,
+            signal: controller.signal,
+        });
         if (!res.ok) return null;
-        return await res.json();
+        const text = await res.text();
+        if (!text) return null;
+        try {
+            return JSON.parse(text);
+        } catch {
+            const match = text.match(/https?:\/\/[^\s"'<>]+(?:\.(?:mp3|m4a|ogg|opus|aac|wav)|\/stream|\/download)[^\s"'<>]*/i);
+            return match ? { audioUrl: match[0] } : null;
+        }
     } catch {
         return null;
     } finally {
@@ -533,21 +597,44 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
 }
 
 function pickAudioUrlFromPayload(data) {
-    if (!data || typeof data !== "object") return "";
+    if (!data) return "";
+    if (typeof data === "string") {
+        if (/^https?:\/\//i.test(data) && !/youtube\.com\/watch|youtu\.be\//i.test(data)) {
+            return data;
+        }
+        return "";
+    }
+    if (typeof data !== "object") return "";
+
     const candidates = [
         data.audio,
         data.audioUrl,
+        data.audio_url,
         data.mp3,
+        data.mp3Url,
+        data.mp3_url,
         data.download,
         data.downloadUrl,
-        data.url,
+        data.download_url,
         data.stream,
+        data.streamUrl,
+        data.stream_url,
+        data.url,
+        data.link,
         data.data?.audio,
         data.data?.audioUrl,
+        data.data?.audio_url,
         data.data?.mp3,
+        data.data?.download,
+        data.data?.downloadUrl,
+        data.data?.stream,
         data.data?.url,
         data.result?.audio,
+        data.result?.audioUrl,
+        data.result?.audio_url,
         data.result?.mp3,
+        data.result?.download,
+        data.result?.downloadUrl,
         data.result?.url,
     ];
     for (const c of candidates) {
@@ -555,22 +642,50 @@ function pickAudioUrlFromPayload(data) {
             return c;
         }
     }
-    if (Array.isArray(data.audioStreams)) {
-        const best = data.audioStreams.find((s) => typeof s?.url === "string" && /^https?:\/\//i.test(s.url));
+    const arrays = [data.audioStreams, data.adaptiveFormats, data.formats, data.data?.formats, data.result?.formats];
+    for (const arr of arrays) {
+        if (!Array.isArray(arr)) continue;
+        const best = arr.find(
+            (s) =>
+                typeof s?.url === "string" &&
+                /^https?:\/\//i.test(s.url) &&
+                (!s.mimeType || /audio/i.test(s.mimeType))
+        );
         if (best?.url) return best.url;
     }
     return "";
 }
 
+function getOrderedApiBases() {
+    const entries = Object.entries(apiConfig.apis || {});
+    const activeUrl = String(apiConfig.apis?.[apiConfig.active] || "").trim().replace(/\/+$/, "");
+    const ordered = [];
+    if (activeUrl) ordered.push(activeUrl);
+    for (const [, val] of entries) {
+        const clean = String(val || "").trim().replace(/\/+$/, "");
+        if (clean && !ordered.includes(clean)) ordered.push(clean);
+    }
+    if (!ordered.includes("https://api.pakidev.com/v1")) {
+        ordered.push("https://api.pakidev.com/v1");
+    }
+    return ordered;
+}
+
 async function searchAndResolveSong(query) {
-    const activeBase = String(apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1").replace(/\/+$/, "");
+    const apiBases = getOrderedApiBases();
     const envSongApi = String(process.env.SONG_API_URL || process.env.AUDIO_API_URL || "").trim().replace(/\/+$/, "");
+    const keyParam = CONFIG.API_KEY ? `&apiKey=${encodeURIComponent(CONFIG.API_KEY)}` : "";
 
     const candidateUrls = [
-        envSongApi ? `${envSongApi}?q=${encodeURIComponent(query)}` : "",
-        `${activeBase}/play?q=${encodeURIComponent(query)}`,
-        `${activeBase}/song?q=${encodeURIComponent(query)}`,
-        `${activeBase}/ytmp3?q=${encodeURIComponent(query)}`,
+        envSongApi ? `${envSongApi}${envSongApi.includes("?") ? "&" : "?"}q=${encodeURIComponent(query)}${keyParam}` : "",
+        ...apiBases.flatMap((base) => [
+            `${base}/play?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/song?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/ytmp3?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/download/ytmp3?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/audio?q=${encodeURIComponent(query)}${keyParam}`,
+            `${base}/search?q=${encodeURIComponent(query)}${keyParam}`,
+        ]),
         `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(query)}&filter=videos`,
         `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`,
     ].filter(Boolean);
@@ -603,17 +718,33 @@ async function searchAndResolveSong(query) {
         if (top) {
             title = top.title || title;
             thumbnail = top.thumbnail || top.thumbnails?.[0]?.url || thumbnail;
-            const rawHref = top.url || top.href || "";
-            watchUrl = /^https?:\/\//i.test(rawHref)
-                ? rawHref
-                : rawHref
-                ? `https://www.youtube.com${rawHref.startsWith("/") ? "" : "/"}${rawHref}`
-                : "";
+            const rawHref = top.url || top.href || top.videoId || "";
+            if (/^[A-Za-z0-9_-]{11}$/.test(rawHref)) {
+                watchUrl = `https://www.youtube.com/watch?v=${rawHref}`;
+            } else {
+                watchUrl = /^https?:\/\//i.test(rawHref)
+                    ? rawHref
+                    : rawHref
+                    ? `https://www.youtube.com${rawHref.startsWith("/") ? "" : "/"}${rawHref}`
+                    : "";
+            }
             const streamCandidate = pickAudioUrlFromPayload(top);
             if (streamCandidate) {
                 audioUrl = streamCandidate;
                 break;
             }
+        }
+    }
+
+    if (!audioUrl && watchUrl) {
+        for (const base of apiBases) {
+            const resolved = await fetchJsonWithTimeout(
+                `${base}/ytmp3?url=${encodeURIComponent(watchUrl)}${keyParam}`,
+                {},
+                9000
+            );
+            audioUrl = pickAudioUrlFromPayload(resolved);
+            if (audioUrl) break;
         }
     }
 
@@ -1317,7 +1448,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const listText = entries.length
                         ? entries.map(([k, v]) => `${k === apiConfig.active ? "✅" : "•"} *${k}*: ${v}`).join("\n")
                         : "No APIs configured.";
-                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\n\n${listText}`);
+                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\nKey: *${CONFIG.API_KEY ? "SET ✅" : "NONE ❌"}*\n\n${listText}`);
                     break;
                 }
 
@@ -1378,7 +1509,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     try {
                         const controller = new AbortController();
                         const timer = setTimeout(() => controller.abort(), 10000);
-                        const r = await fetch(targetUrl, { signal: controller.signal }).finally(() => clearTimeout(timer));
+                        const r = await fetch(targetUrl, {
+                            headers: { ...getApiAuthHeaders() },
+                            signal: controller.signal,
+                        }).finally(() => clearTimeout(timer));
                         const ms = Date.now() - t0;
                         await reply(
                             `🧪 *API TEST*\n• Name: *${label}*\n• URL: ${targetUrl}\n• Status: *${r.status} ${r.statusText}*\n• Latency: *${ms}ms*`
@@ -1420,6 +1554,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     apiConfig = loadApiConfig();
                     customCommands = loadCustomCommands();
                     CONFIG.SESSION_ID = String(process.env.SESSION_ID || CONFIG.SESSION_ID || "").trim();
+                    CONFIG.API_KEY = String(process.env.API_KEY || process.env.SONG_API_KEY || CONFIG.API_KEY || "").trim();
                     await reply(
                         `🔄 *${CONFIG.BOT_NAME} RELOADED*\n` +
                         `• Mode: *${settings.mode.toUpperCase()}*\n` +
@@ -1613,11 +1748,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                                 }, { quoted: msg });
                                 break;
                             } catch {
-                                const audioRes = await fetch(song.audioUrl);
+                                const audioRes = await fetch(song.audioUrl, { headers: { ...getApiAuthHeaders() } });
                                 if (audioRes.ok) {
-                                    const audioBuf = Buffer.from(await audioRes.arrayBuffer());
+                                    const rawBuf = Buffer.from(await audioRes.arrayBuffer());
+                                    const mp3Buf = (await convertAudioBufferToMp3(rawBuf)) || rawBuf;
                                     await sock.sendMessage(remoteJid, {
-                                        audio: audioBuf,
+                                        audio: mp3Buf,
                                         mimetype: "audio/mpeg",
                                         ptt: false,
                                     }, { quoted: msg });
@@ -1682,7 +1818,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                             const base = (apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1").replace(/\/+$/, "");
                             const fullUrl = `${base}${subPath.startsWith("/") ? "" : "/"}${subPath}${query ? (subPath.includes("?") ? "&" : "?") + "q=" + encodeURIComponent(query) : ""}`;
                             try {
-                                const r = await fetch(fullUrl);
+                                const r = await fetch(fullUrl, { headers: { ...getApiAuthHeaders() } });
                                 const bodyText = await r.text();
                                 await reply(bodyText.slice(0, 3500) || `Empty response (${r.status})`);
                             } catch (err) {
