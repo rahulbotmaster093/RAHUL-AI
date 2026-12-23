@@ -452,7 +452,8 @@ function extractText(msg) {
     const nativeJson = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
     if (nativeJson) {
         try {
-            nativeId = JSON.parse(nativeJson)?.id || "";
+            const parsed = JSON.parse(nativeJson);
+            nativeId = parsed?.id || parsed?.command || parsed?.pull || "";
         } catch {}
     }
 
@@ -1081,7 +1082,7 @@ function buildMenu() {
     ].join("\n").trim();
 }
 
-// Native WhatsApp Table Menu V2 (image header + real grid table card, with safe text fallback)
+// Native WhatsApp Table Menu V2 (image header + real grid table card with pull actions)
 async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const mb = (b) => Math.round(b / 1024 / 1024);
@@ -1115,19 +1116,19 @@ async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
             title: sec.header,
             rows: [
                 [
-                    sec.items[0] || "",
-                    sec.items[1] || "",
-                    sec.items[2] || "",
+                    { title: sec.items[0] || "", pull: sec.items[0] || "" },
+                    { title: sec.items[1] || "", pull: sec.items[1] || "" },
+                    { title: sec.items[2] || "", pull: sec.items[2] || "" },
                 ],
                 [
-                    sec.items[3] || "",
-                    sec.items[4] || "",
-                    sec.items[5] || "",
+                    { title: sec.items[3] || "", pull: sec.items[3] || "" },
+                    { title: sec.items[4] || "", pull: sec.items[4] || "" },
+                    { title: sec.items[5] || "", pull: sec.items[5] || "" },
                 ],
                 [
-                    sec.items[6] || "",
-                    sec.items[7] || "",
-                    sec.items[8] || "",
+                    { title: sec.items[6] || "", pull: sec.items[6] || "" },
+                    { title: sec.items[7] || "", pull: sec.items[7] || "" },
+                    { title: sec.items[8] || "", pull: sec.items[8] || "" },
                 ],
             ],
         }));
@@ -1150,6 +1151,7 @@ async function sendWhatsAppTableMenu(sock, remoteJid, msg, userName = "USER") {
                             name: "table",
                             buttonParamsJson: JSON.stringify({
                                 title: `${CONFIG.BOT_NAME} MENU`,
+                                pull: true,
                                 rows: protoRows,
                             }),
                         },
