@@ -16,7 +16,6 @@ import {
     downloadContentFromMessage,
     jidNormalizedUser,
     decryptPollVote,
-    proto,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -30,16 +29,10 @@ const CONFIG = {
     // Session is kept strictly in environment variables (never hardcoded in source)
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
-    API_KEY: String(
-        process.env.API_KEY ||
-        process.env.SONG_API_KEY ||
-        process.env.PAKIDEV_API_KEY ||
-        "sk_live_49ecac3166614211d1632621bf8e796b98e8316565bc9655ba579d3715adc165"
-    ).trim(),
+    YTS_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
+    YTDL_API_URL: "https://api-abztech.apps.mistral.run/download/ytdl?url=",
+    TOURL_API_URL: "https://sam-cdn.zone.id/upload",
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
-    API_CONFIG_FILE: path.join(os.tmpdir(), "rahul-ai-apis.json"),
-    API_KEY_FILE: path.join(os.tmpdir(), "rahul-ai-api-key.json"),
-    CUSTOM_CMDS_FILE: path.join(os.tmpdir(), "rahul-ai-custom-cmds.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
@@ -55,7 +48,7 @@ const DEFAULT_SETTINGS = {
     autobgm: false,
     menuStyle: 1,
     menuSize: "default",
-    buttons: false, // Prevents double menu (image/text menu + separate poll) by default
+    buttons: true,
 };
 
 const AUTO_REACT_EMOJIS = ["😂", "😀", "😅", "😃", "🌹", "🌷", "💮", "🌸", "❤️", "💯", "💥"];
@@ -76,92 +69,7 @@ function saveSettings(nextSettings) {
     } catch {}
 }
 
-function loadSavedApiKey() {
-    try {
-        if (fs.existsSync(CONFIG.API_KEY_FILE)) {
-            const parsed = JSON.parse(fs.readFileSync(CONFIG.API_KEY_FILE, "utf8"));
-            const key = String(parsed?.apiKey || "").trim();
-            if (key) return key;
-        }
-    } catch {}
-    return CONFIG.API_KEY;
-}
-
-function saveApiKey(nextKey) {
-    const clean = String(nextKey || "").trim();
-    CONFIG.API_KEY = clean;
-    try {
-        fs.writeFileSync(CONFIG.API_KEY_FILE, JSON.stringify({ apiKey: clean }, null, 2));
-    } catch {}
-}
-
-// ===================== API REGISTRY & CUSTOM COMMANDS =====================
-function buildDefaultApiConfig() {
-    const envApi = String(
-        process.env.API_BASE_URL ||
-        process.env.PAKIDEV_API_URL ||
-        process.env.API_URL ||
-        ""
-    ).trim().replace(/\/+$/, "");
-
-    const apis = {
-        pakidev: "https://api.pakidev.com/v1",
-    };
-    if (envApi && envApi !== apis.pakidev) {
-        apis.env = envApi;
-    }
-    return {
-        active: "pakidev",
-        apis,
-    };
-}
-
-function loadApiConfig() {
-    const fallback = buildDefaultApiConfig();
-    try {
-        if (fs.existsSync(CONFIG.API_CONFIG_FILE)) {
-            const parsed = JSON.parse(fs.readFileSync(CONFIG.API_CONFIG_FILE, "utf8"));
-            const mergedApis = {
-                ...fallback.apis,
-                ...(parsed?.apis && typeof parsed.apis === "object" ? parsed.apis : {}),
-            };
-            const active =
-                parsed?.active && mergedApis[parsed.active]
-                    ? parsed.active
-                    : fallback.active;
-            return { active, apis: mergedApis };
-        }
-    } catch {}
-    return fallback;
-}
-
-function saveApiConfig(nextConfig) {
-    try {
-        fs.writeFileSync(CONFIG.API_CONFIG_FILE, JSON.stringify(nextConfig, null, 2));
-    } catch {}
-}
-
-function loadCustomCommands() {
-    try {
-        if (fs.existsSync(CONFIG.CUSTOM_CMDS_FILE)) {
-            const parsed = JSON.parse(fs.readFileSync(CONFIG.CUSTOM_CMDS_FILE, "utf8"));
-            if (parsed && typeof parsed === "object") return parsed;
-        }
-    } catch {}
-    return {};
-}
-
-function saveCustomCommands(nextCmds) {
-    try {
-        fs.writeFileSync(CONFIG.CUSTOM_CMDS_FILE, JSON.stringify(nextCmds, null, 2));
-    } catch {}
-}
-
 let settings = loadSettings();
-let apiConfig = loadApiConfig();
-let customCommands = loadCustomCommands();
-CONFIG.API_KEY = loadSavedApiKey();
-
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
@@ -172,7 +80,7 @@ let keepAliveTimer = null;
 let activeSock = null;
 let startupSentGlobal = false;
 const viewedStatusIds = new Set();
-const processedMsgIds = new Set();
+// 440 = same session dusrikade connect jhali (connection replaced)
 const CONFLICT_CODE = 440;
 let conflictCount = 0;
 let openedAt = 0;
@@ -185,40 +93,30 @@ const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessio
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
 const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmode on)
 
-function menuButtons(page = 1) {
+// Tap buttons for the main menus (WhatsApp poll: max 12 options)
+function menuButtons() {
     const p = CONFIG.PREFIX;
-    const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${p}${c}` });
-    const back = { id: `${p}menu`, text: "🏠 Main Menu" };
-    const flag = (k) => (settings[k] ? "ON ✅" : "OFF ❌");
-    const pages = {
-        1: [
-            { id: `${p}menu2`, text: "🎵 Media Commands" },
-            { id: `${p}menu3`, text: "🎛️ Control Commands" },
-            { id: `${p}menu4`, text: "⚡ Tool Commands" },
-            { id: `${p}settings`, text: "⚙️ Settings" },
-            { id: `${p}allcmd`, text: "📜 All Commands List" },
-        ],
-        2: [
-            cmd("play", "🎶"), cmd("song", "🎧"), cmd("audiomack", "🎚️"), cmd("songinfo", "ℹ️"), cmd("mp3", "🎼"),
-            cmd("image", "🖼️"), cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"), back,
-        ],
-        3: [
-            ...TOGGLES.map(([key]) => ({ id: `toggle_${key}`, text: `${p}${key} ${flag(key)}` })),
-            cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
-        ],
-        4: [
-            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("alive", "💚"), cmd("uptime", "⏱️"),
-            cmd("apis", "🌐"), cmd("apitest", "🧪"), cmd("sessions", "🔗"), cmd("settings", "⚙️"), back,
-        ],
-    };
-    return pages[page];
+    return [
+        { id: `${p}menu`, text: "✦ Menu V1" },
+        { id: `${p}menu2`, text: "📖 Menu V2" },
+        { id: `${p}menu3`, text: "📋 Menu V3" },
+        { id: `${p}menu4`, text: "⚡ Menu V4" },
+        { id: `${p}settings`, text: "⚙️ Settings" },
+        { id: `${p}ping`, text: "🏓 Ping" },
+        { id: `${p}ping2`, text: "🛰️ Ping2" },
+        { id: `${p}status`, text: "📸 Status Help" },
+        { id: `${p}mode public`, text: "🌍 Public Mode" },
+        { id: `${p}mode private`, text: "🔒 Private Mode" },
+        { id: `${p}btnmode off`, text: "🔢 Number Menu" },
+    ];
 }
 
-async function sendPollButtons(sock, jid, options, title = "") {
+async function sendPollButtons(sock, jid, options) {
     const list = options.slice(0, 12);
+    // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
-        poll: { name: title || `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
+        poll: { name: `👇 ${CONFIG.BOT_NAME} - Button tap kara`, values: list.map((o) => o.text), selectableCount: 1 },
     });
     const secret = sent?.message?.messageContextInfo?.messageSecret;
     if (sent?.key?.id && secret) {
@@ -228,6 +126,7 @@ async function sendPollButtons(sock, jid, options, title = "") {
     return sent;
 }
 
+// Returns the command id of the tapped option, or "" if it is not our poll
 function readPollTap(sock, msg) {
     const update = msg.message?.pollUpdateMessage;
     const pollId = update?.pollCreationMessageKey?.id;
@@ -241,6 +140,7 @@ function readPollTap(sock, msg) {
         ? me
         : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt]);
 
+    // WhatsApp may use phone-number or LID ids, so try each pair
     for (const pollCreatorJid of creators) {
         for (const voterJid of voters) {
             try {
@@ -263,11 +163,11 @@ function readPollTap(sock, msg) {
 }
 
 const TOGGLES = [
-    ["autostatusview", "👀 StatusView"],
-    ["autodl", "📥 AutoDL"],
-    ["autoreact", "😍 AutoReact"],
-    ["alwaysonline", "🟢 AlwaysOnline"],
-    ["autobgm", "🎵 AutoBGM"],
+    ["autostatusview", "StatusView"],
+    ["autodl", "AutoDL"],
+    ["autoreact", "AutoReact"],
+    ["alwaysonline", "AlwaysOnline"],
+    ["autobgm", "AutoBGM"],
 ];
 
 function menuSections() {
@@ -289,20 +189,13 @@ function menuSections() {
             row("btnmode off", "Buttons band, number menu"),
         ] },
         { title: "MEDIA & TOOLS", rows: [
-            row("play", "Song search"), row("song", "Song search"), row("audiomack", "Audiomack audio"),
-            row("songinfo", "Song details"), row("mp3", "Video to MP3"), row("image", "AI image"),
-            row("calc", "Math calculator"), row("shorten", "URL info/check"), row("pair", "Pairing code"),
-        ] },
-        { title: "API & CUSTOM", rows: [
-            row("apis", "List APIs"), row("setapi", "Switch/add API"), row("delapi", "Delete API"),
-            row("setkey", "Set API key"), row("apikey", "Show/set API key"), row("apitest", "Test API"),
-            row("addcmd", "Add command"), row("delcmd", "Delete command"), row("listcmd", "List commands"),
-            row("realod", "Reload config"),
+            row("play", "Song search & audio"), row("song", "Song search & audio"), row("ytmp4", "YouTube MP4 video"),
+            row("mp3", "Video to MP3"), row("tourl", "Media to URL"), row("age", "Age calculator"),
+            row("image", "AI image"), row("pair", "Pairing code"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
-            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("alive", "Bot status"),
-            row("uptime", "Runtime"), row("owner", "Owner info"), row("sessions", "Extra sessions"),
-            row("connect", "Multi-session"), row("status", "send / sent / give"),
+            row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
+            row("status", "send / sent / give"),
         ] },
     ];
 }
@@ -318,46 +211,38 @@ const buttonJs = {
                 id: `${CONFIG.PREFIX}mode ${cur.mode === "public" ? "private" : "public"}`,
                 text: `Mode: ${cur.mode.toUpperCase()}`,
             },
-            { id: `${CONFIG.PREFIX}btnmode off`, text: "🔢 Number Menu" },
         ];
     },
-    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "", page = 1 }) {
+    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
-        const options = list
-            ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
-            : buttons;
-
-        const fullCaption = [
-            text || "",
-            !settings.buttons && options.length
-                ? `*Ya message la reply karun number pathva:*\n${options.slice(0, 15).map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
-                : "",
-            `_${foot}_`,
-        ].filter(Boolean).join("\n\n");
-
+        const options = settings.buttons
+            ? []
+            : list
+                ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
+                : buttons;
+        const numbered = options.length
+            ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
+            : `${text}\n\n_${foot}_`;
         const opts = quoted ? { quoted } : undefined;
         let sent;
-
-        // If buttons mode is explicitly ON for poll-only calls (text === ""), send poll only.
-        if (settings.buttons && !text && (list || buttons.length)) {
-            const heading = title || `${CONFIG.BOT_NAME} Quick Actions`;
-            sent = await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading.slice(0, 255));
-        } else {
-            if (imageUrl) {
-                try {
-                    sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: fullCaption }, opts);
-                } catch (err) {
-                    console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
-                }
-            }
-            if (!sent) {
-                sent = await sock.sendMessage(jid, { text: fullCaption }, opts);
+        if (imageUrl) {
+            try {
+                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: numbered }, opts);
+            } catch (err) {
+                console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
             }
         }
-
+        if (!sent) sent = await sock.sendMessage(jid, { text: numbered }, opts);
         if (sent?.key?.id && options.length) {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
+        }
+        if (settings.buttons && (list || buttons.length)) {
+            try {
+                await sendPollButtons(sock, jid, list ? menuButtons() : buttons);
+            } catch (err) {
+                console.log("[BUTTONS] Poll send failed:", err?.message || err);
+            }
         }
         return sent;
     },
@@ -374,7 +259,7 @@ function getStartupKey(ownerJid) {
 function claimStartupMessageSlot(ownerJid) {
     if (!ownerJid || startupSentGlobal) return false;
     const key = getStartupKey(ownerJid);
-    startupSentGlobal = true;
+    startupSentGlobal = true; // atomic in-memory claim per process boot
 
     try {
         ensureDir(path.dirname(CONFIG.STARTUP_LOCK_FILE));
@@ -418,7 +303,7 @@ function printLedBanner(frame = 0, statusLabel = null) {
         `${c2}${BOLD}║  ${c3}██████╗  █████╗ ██╗  ██╗██╗   ██╗██╗      █████╗ ██╗${c2}  ║${RESET}`,
         `${c2}${BOLD}║  ${c3}██╔══██╗██╔══██╗██║  ██║██║   ██║██║     ██╔══██╗██║${c2}  ║${RESET}`,
         `${c3}${BOLD}║  ${c1}██████╔╝███████║███████║██║   ██║██║     ███████║██║${c3}  ║${RESET}`,
-        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██║  ██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
+        `${c3}${BOLD}║  ${c1}██╔══██╗██╔══██║██╔══██║██║   ██║██║     ██╔══██║██║${c3}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}██║  ██║██║  ██║██║  ██║╚██████╔╝███████╗██║  ██║██║${c1}  ║${RESET}`,
         `${c1}${BOLD}║  ${c2}╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝${c1}  ║${RESET}`,
         `${c2}${BOLD}║   OWNER: ${CONFIG.OWNER_NAME.padEnd(16)} STATUS: ${stateText}   ║${RESET}`,
@@ -441,9 +326,6 @@ function startHealthServer() {
                     owner: CONFIG.OWNER_NAME,
                     connected: isConnected,
                     extraSessions: extraSockets.size,
-                    activeApi: apiConfig.active,
-                    apiCount: Object.keys(apiConfig.apis || {}).length,
-                    customCmdCount: Object.keys(customCommands || {}).length,
                     reconnectAttempts,
                     uptimeSec: Math.floor((Date.now() - startTime) / 1000),
                 })
@@ -519,18 +401,6 @@ function formatUptime(ms) {
     return `${h}h ${m}m ${s}s`;
 }
 
-function safeEvalMath(expr = "") {
-    const clean = String(expr).replace(/[^0-9+\-*/().%\s]/g, "").trim();
-    if (!clean) return null;
-    try {
-        const fn = new Function(`"use strict"; return (${clean});`);
-        const val = fn();
-        return typeof val === "number" && Number.isFinite(val) ? val : null;
-    } catch {
-        return null;
-    }
-}
-
 function convertVideoToMp3(inputBuffer) {
     return new Promise((resolve) => {
         const tmpIn = path.join(os.tmpdir(), `rahul-in-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`);
@@ -565,307 +435,158 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
-function convertAudioBufferToMp3(inputBuffer) {
-    return new Promise((resolve) => {
-        const tmpIn = path.join(os.tmpdir(), `rahul-aud-${Date.now()}-${Math.random().toString(36).slice(2)}.bin`);
-        const tmpOut = path.join(os.tmpdir(), `rahul-aud-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
-        fs.writeFileSync(tmpIn, inputBuffer);
-
-        const proc = spawn("ffmpeg", [
-            "-y",
-            "-i", tmpIn,
-            "-vn",
-            "-acodec", "libmp3lame",
-            "-ab", "128k",
-            tmpOut,
-        ]);
-
-        proc.on("error", () => {
-            try { fs.unlinkSync(tmpIn); } catch {}
-            resolve(null);
-        });
-
-        proc.on("close", (code) => {
-            try { fs.unlinkSync(tmpIn); } catch {}
-            if (code === 0 && fs.existsSync(tmpOut)) {
-                const buf = fs.readFileSync(tmpOut);
-                try { fs.unlinkSync(tmpOut); } catch {}
-                resolve(buf);
-            } else {
-                try { fs.unlinkSync(tmpOut); } catch {}
-                resolve(null);
-            }
-        });
-    });
-}
-
-function isApiKeyToken(str = "") {
-    return /^(sk_|pk_|rk_|ak_|live_|test_)[A-Za-z0-9_-]{12,}$/i.test(String(str || "").trim());
-}
-
-function maskApiKey(key = "") {
-    const k = String(key || "").trim();
-    if (!k) return "NONE";
-    if (k.length <= 10) return `${k.slice(0, 3)}***`;
-    return `${k.slice(0, 8)}...${k.slice(-4)}`;
-}
-
-function getApiAuthHeaders() {
-    const key = String(CONFIG.API_KEY || "").trim();
-    if (!key) return {};
+// ===================== YTS2, YTDL, TOURL & AGE HELPERS =====================
+async function searchYouTubeYts2(query) {
+    const url = `${CONFIG.YTS_API_URL}${encodeURIComponent(query)}`;
+    const r = await fetch(url);
+    const data = await r.json().catch(() => ({}));
+    const list = Array.isArray(data?.results)
+        ? data.results
+        : Array.isArray(data?.data)
+            ? data.data
+            : Array.isArray(data)
+                ? data
+                : [];
+    const top = list[0] || data?.result || data;
+    const videoUrl = top?.url || top?.link || top?.watchUrl || (top?.videoId ? `https://youtu.be/${top.videoId}` : "");
     return {
-        Authorization: `Bearer ${key}`,
-        "x-api-key": key,
+        title: top?.title || query,
+        url: videoUrl,
+        duration: top?.timestamp || top?.duration || "",
+        author: top?.author?.name || top?.channel || top?.uploader || "",
+        thumbnail: top?.thumbnail || top?.image || "",
     };
 }
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        const res = await fetch(url, {
-            headers: {
-                Accept: "application/json, text/plain, */*",
-                "User-Agent": "Mozilla/5.0 (compatible; RahulAI/1.0)",
-                ...getApiAuthHeaders(),
-                ...(options.headers || {}),
-            },
-            ...options,
-            signal: controller.signal,
-        });
-        if (!res.ok) return null;
-        const text = await res.text();
-        if (!text) return null;
-        try {
-            return JSON.parse(text);
-        } catch {
-            const match = text.match(/https?:\/\/[^\s"'<>]+(?:\.(?:mp3|m4a|ogg|opus|aac|wav)|\/stream|\/download)[^\s"'<>]*/i);
-            return match ? { audioUrl: match[0] } : null;
-        }
-    } catch {
-        return null;
-    } finally {
-        clearTimeout(timer);
-    }
+async function fetchAbzYtDownload(ytUrl) {
+    const endpoint = `${CONFIG.YTDL_API_URL}${encodeURIComponent(ytUrl)}`;
+    const r = await fetch(endpoint);
+    const json = await r.json().catch(() => ({}));
+    const d = json?.data || json?.result || json || {};
+
+    const audioUrl =
+        d?.audio || d?.mp3 || d?.audioUrl || d?.audio_url ||
+        (Array.isArray(d?.audios) ? d.audios[0]?.url : "") || "";
+
+    const videoUrl =
+        d?.video || d?.mp4 || d?.videoUrl || d?.video_url || d?.url ||
+        (Array.isArray(d?.formats)
+            ? (d.formats.find((f) => f?.url && /mp4|video/i.test(f?.mimeType || f?.type || ""))?.url || d.formats[0]?.url)
+            : "") || "";
+
+    return {
+        title: d?.title || json?.title || "YouTube Media",
+        audioUrl,
+        videoUrl,
+        raw: d,
+    };
 }
 
-function pickAudioUrlFromPayload(data) {
-    if (!data) return "";
-    if (typeof data === "string") {
-        if (/^https?:\/\//i.test(data) && !/youtube\.com\/watch|youtu\.be\//i.test(data)) {
-            return data;
-        }
-        return "";
+function findQuotedMedia(msg) {
+    let m = msg?.message;
+    for (let i = 0; i < 4; i++) {
+        const inner =
+            m?.ephemeralMessage?.message ||
+            m?.viewOnceMessage?.message ||
+            m?.viewOnceMessageV2?.message ||
+            m?.documentWithCaptionMessage?.message;
+        if (!inner) break;
+        m = inner;
     }
-    if (typeof data !== "object") return "";
-
-    const candidates = [
-        data.audio,
-        data.audioUrl,
-        data.audio_url,
-        data.mp3,
-        data.mp3Url,
-        data.mp3_url,
-        data.download,
-        data.downloadUrl,
-        data.download_url,
-        data.stream,
-        data.streamUrl,
-        data.stream_url,
-        data.url,
-        data.link,
-        data.data?.audio,
-        data.data?.audioUrl,
-        data.data?.audio_url,
-        data.data?.mp3,
-        data.data?.download,
-        data.data?.downloadUrl,
-        data.data?.stream,
-        data.data?.url,
-        data.result?.audio,
-        data.result?.audioUrl,
-        data.result?.audio_url,
-        data.result?.mp3,
-        data.result?.download,
-        data.result?.downloadUrl,
-        data.result?.url,
-    ];
-    for (const c of candidates) {
-        if (typeof c === "string" && /^https?:\/\//i.test(c) && !/youtube\.com\/watch|youtu\.be\//i.test(c)) {
-            return c;
-        }
+    const ctx = m?.extendedTextMessage?.contextInfo || m?.imageMessage?.contextInfo || m?.videoMessage?.contextInfo;
+    let q = ctx?.quotedMessage;
+    for (let i = 0; i < 4; i++) {
+        const inner =
+            q?.ephemeralMessage?.message ||
+            q?.viewOnceMessage?.message ||
+            q?.viewOnceMessageV2?.message ||
+            q?.documentWithCaptionMessage?.message;
+        if (!inner) break;
+        q = inner;
     }
-    const arrays = [data.audioStreams, data.adaptiveFormats, data.formats, data.data?.formats, data.result?.formats];
-    for (const arr of arrays) {
-        if (!Array.isArray(arr)) continue;
-        const best = arr.find(
-            (s) =>
-                typeof s?.url === "string" &&
-                /^https?:\/\//i.test(s.url) &&
-                (!s.mimeType || /audio/i.test(s.mimeType))
-        );
-        if (best?.url) return best.url;
-    }
-    return "";
-}
-
-function getOrderedApiBases() {
-    const entries = Object.entries(apiConfig.apis || {});
-    const activeUrl = String(apiConfig.apis?.[apiConfig.active] || "").trim().replace(/\/+$/, "");
-    const ordered = [];
-    if (activeUrl) ordered.push(activeUrl);
-    for (const [, val] of entries) {
-        const clean = String(val || "").trim().replace(/\/+$/, "");
-        if (clean && !ordered.includes(clean)) ordered.push(clean);
-    }
-    if (!ordered.includes("https://api.pakidev.com/v1")) {
-        ordered.push("https://api.pakidev.com/v1");
-    }
-    return ordered;
-}
-
-async function resolveAudiomackUrl(audiomackUrl) {
-    const apiBases = getOrderedApiBases();
-    const keyParam = CONFIG.API_KEY ? `&apiKey=${encodeURIComponent(CONFIG.API_KEY)}` : "";
-
-    for (const base of apiBases) {
-        const json = await fetchJsonWithTimeout(
-            `${base}/audiomack?url=${encodeURIComponent(audiomackUrl)}${keyParam}`,
-            {},
-            10000
-        );
-        if (!json) continue;
-        const audioUrl = pickAudioUrlFromPayload(json);
-        const title = json.title || json.data?.title || json.result?.title || "Audiomack Track";
-        const thumbnail = json.thumbnail || json.data?.thumbnail || json.result?.thumbnail || "";
-        if (audioUrl) {
-            return { title, watchUrl: audiomackUrl, thumbnail, audioUrl };
-        }
-    }
+    if (!q) return null;
+    if (q.imageMessage) return { media: q.imageMessage, type: "image", mime: q.imageMessage.mimetype || "image/jpeg" };
+    if (q.videoMessage) return { media: q.videoMessage, type: "video", mime: q.videoMessage.mimetype || "video/mp4" };
+    if (q.audioMessage) return { media: q.audioMessage, type: "audio", mime: q.audioMessage.mimetype || "audio/mpeg" };
+    if (q.documentMessage) return { media: q.documentMessage, type: "document", mime: q.documentMessage.mimetype || "application/octet-stream" };
+    if (q.stickerMessage) return { media: q.stickerMessage, type: "sticker", mime: q.stickerMessage.mimetype || "image/webp" };
     return null;
 }
 
-async function searchAndResolveSong(query) {
-    const cleanQuery = String(query || "").trim();
-    if (/https?:\/\/(?:www\.)?audiomack\.com\//i.test(cleanQuery)) {
-        const direct = await resolveAudiomackUrl(cleanQuery);
-        if (direct) return direct;
+async function uploadBufferToSamCdn(buffer) {
+    const res = await fetch(CONFIG.TOURL_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: buffer,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+        throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+    }
+    const upload = data.upload;
+    const uploadUrl = typeof upload === "string" ? upload : upload?.url;
+    if (!uploadUrl) throw new Error("Upload succeeded but no URL was returned");
+    return uploadUrl;
+}
+
+function calculateAgeDetails(input) {
+    const raw = String(input || "").trim();
+    let year, month, day;
+
+    let m = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) {
+        year = Number(m[1]);
+        month = Number(m[2]);
+        day = Number(m[3]);
+    } else {
+        m = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+        if (!m) return null;
+        day = Number(m[1]);
+        month = Number(m[2]);
+        year = Number(m[3]);
     }
 
-    const apiBases = getOrderedApiBases();
-    const envSongApi = String(process.env.SONG_API_URL || process.env.AUDIO_API_URL || "").trim().replace(/\/+$/, "");
-    const keyParam = CONFIG.API_KEY ? `&apiKey=${encodeURIComponent(CONFIG.API_KEY)}` : "";
+    const birth = new Date(year, month - 1, day);
+    if (
+        birth.getFullYear() !== year ||
+        birth.getMonth() !== month - 1 ||
+        birth.getDate() !== day
+    ) return null;
 
-    const candidateUrls = [
-        envSongApi ? `${envSongApi}${envSongApi.includes("?") ? "&" : "?"}q=${encodeURIComponent(cleanQuery)}${keyParam}` : "",
-        ...apiBases.flatMap((base) => [
-            `${base}/play?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/song?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/audiomack?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/ytmp3?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/download/ytmp3?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/audio?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-            `${base}/search?q=${encodeURIComponent(cleanQuery)}${keyParam}`,
-        ]),
-        `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(cleanQuery)}&filter=videos`,
-        `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(cleanQuery)}&type=video`,
-        `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(cleanQuery)}`,
-    ].filter(Boolean);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (birth > today) return { future: true };
 
-    let title = cleanQuery;
-    let watchUrl = "";
-    let thumbnail = "";
-    let audioUrl = "";
+    let years = today.getFullYear() - birth.getFullYear();
+    let months = today.getMonth() - birth.getMonth();
+    let days = today.getDate() - birth.getDate();
 
-    for (const url of candidateUrls) {
-        const json = await fetchJsonWithTimeout(url, {}, 9000);
-        if (!json) continue;
-
-        const directAudio = pickAudioUrlFromPayload(json);
-        if (directAudio) {
-            audioUrl = directAudio;
-            title = json.title || json.data?.title || json.result?.title || title;
-            thumbnail = json.thumbnail || json.data?.thumbnail || json.result?.thumbnail || thumbnail;
-            break;
-        }
-
-        const list = Array.isArray(json)
-            ? json
-            : Array.isArray(json.items)
-            ? json.items
-            : Array.isArray(json.results)
-            ? json.results
-            : Array.isArray(json.data)
-            ? json.data
-            : [];
-        const top = list[0];
-        if (top) {
-            title = top.title || title;
-            thumbnail = top.thumbnail || top.videoThumbnails?.[0]?.url || top.thumbnails?.[0]?.url || thumbnail;
-            const rawHref = top.url || top.href || top.videoId || "";
-            if (/^[A-Za-z0-9_-]{11}$/.test(rawHref)) {
-                watchUrl = `https://www.youtube.com/watch?v=${rawHref}`;
-            } else {
-                watchUrl = /^https?:\/\//i.test(rawHref)
-                    ? rawHref
-                    : rawHref
-                    ? `https://www.youtube.com${rawHref.startsWith("/") ? "" : "/"}${rawHref}`
-                    : "";
-            }
-            const streamCandidate = pickAudioUrlFromPayload(top);
-            if (streamCandidate) {
-                audioUrl = streamCandidate;
-                break;
-            }
-        }
+    if (days < 0) {
+        months -= 1;
+        const prevMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+        days += prevMonthDays;
+    }
+    if (months < 0) {
+        years -= 1;
+        months += 12;
     }
 
-    if (!audioUrl && watchUrl && /audiomack\.com/i.test(watchUrl)) {
-        const am = await resolveAudiomackUrl(watchUrl);
-        if (am?.audioUrl) return am;
-    }
+    const totalDays = Math.floor((today - birth) / 86400000);
+    const totalWeeks = Math.floor(totalDays / 7);
 
-    if (!audioUrl && watchUrl) {
-        for (const base of apiBases) {
-            const resolved = await fetchJsonWithTimeout(
-                `${base}/ytmp3?url=${encodeURIComponent(watchUrl)}${keyParam}`,
-                {},
-                9000
-            );
-            audioUrl = pickAudioUrlFromPayload(resolved);
-            if (audioUrl) break;
-        }
-    }
+    let nextBday = new Date(today.getFullYear(), month - 1, day);
+    if (nextBday < today) nextBday = new Date(today.getFullYear() + 1, month - 1, day);
+    const daysToBday = Math.ceil((nextBday - today) / 86400000);
 
-    if (!audioUrl && watchUrl) {
-        const cobaltJson = await fetchJsonWithTimeout(
-            "https://api.cobalt.tools/",
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    Accept: "application/json",
-                },
-                body: JSON.stringify({ url: watchUrl, downloadMode: "audio", audioFormat: "mp3" }),
-            },
-            10000
-        );
-        audioUrl = pickAudioUrlFromPayload(cobaltJson);
-    }
-
-    if (!audioUrl && watchUrl) {
-        const videoIdMatch = watchUrl.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-        if (videoIdMatch) {
-            const streamsJson = await fetchJsonWithTimeout(
-                `https://pipedapi.kavin.rocks/streams/${videoIdMatch[1]}`,
-                {},
-                9000
-            );
-            audioUrl = pickAudioUrlFromPayload(streamsJson);
-        }
-    }
-
-    return { title, watchUrl, thumbnail, audioUrl };
+    return {
+        formattedDob: `${String(day).padStart(2, "0")}-${String(month).padStart(2, "0")}-${year}`,
+        years,
+        months,
+        days,
+        totalWeeks,
+        totalDays,
+        daysToBday,
+    };
 }
 
 async function markStatusViewed(sock, msg) {
@@ -1067,146 +788,123 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
 // ===================== NEW STYLISH MENUS (.menu, .menu2, .menu3 & .menu4) =====================
 const knownUsers = new Set();
 
-function box(title, lines) {
-    return [`╭───❖ *${title}*`, ...lines.map((l) => `│ ${l}`), `╰──────────────❖`].join("\n");
-}
-
-function banner(subtitle) {
-    return `╔══════════════════╗\n      ⚡ *${CONFIG.BOT_NAME}* ⚡\n╚══════════════════╝\n_${subtitle}_`;
-}
-
-function cmds(list) {
-    return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
-}
-
-async function sendTableMenu(_sock, _jid, _userName) {
-    return false;
+function menuGrid(items) {
+    const rows = [];
+    for (let i = 0; i < items.length; i += 2) {
+        rows.push(`${items[i].padEnd(16)}${items[i + 1] || ""}`.trimEnd());
+    }
+    return "```\n" + rows.join("\n") + "\n```";
 }
 
 function buildMenu() {
+    const p = CONFIG.PREFIX;
+    const up = formatUptime(Date.now() - startTime);
+    const section = (title, items) => [`*${title}*`, ...items.map((c) => `  ▸ ${c}`), ``];
     return [
-        banner("Main Menu"),
-        box("BOT INFO", [
-            `👑 Owner : ${CONFIG.OWNER_NAME}`,
-            `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
-            `📶 Mode : ${settings.mode.toUpperCase()}`,
-            `🔗 Sessions : ${extraSockets.size}`,
-            `🌐 API : ${apiConfig.active}`,
-            `🔑 Key : ${maskApiKey(CONFIG.API_KEY)}`,
-        ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2", "alive", "uptime", "owner", "sessions"])),
-        box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "audiomack", "songinfo", "mp3", "image", "calc", "shorten", "pair"])),
-        box("🔌 API & CMD", cmds(["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"])),
-        box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
-        box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
-    ].join("\n\n");
+        `✨ *${CONFIG.BOT_NAME}* ✨`,
+        `━━━━━━━━━━━━━━━━`,
+        `👤 ${CONFIG.OWNER_NAME}`,
+        `⏱ ${up}`,
+        `📶 ${settings.mode.toUpperCase()}`,
+        `🔗 Sessions: ${extraSockets.size}`,
+        `━━━━━━━━━━━━━━━━`,
+        ``,
+        ...section("🏠 MAIN", ["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"].map((c) => p + c)),
+        ...section("🎛️ TOGGLES", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"].map((c) => p + c)),
+        ...section("🎵 MEDIA & TOOLS", ["play", "song", "ytmp4", "mp3", "tourl", "age", "image", "pair"].map((c) => p + c)),
+        ...section("🔗 CONNECT", [`${p}connect <SID>`, `rahulaiconnect=<SID>`]),
+        ...section("📸 STATUS REPLY", ["send", "sent", "give"]),
+    ].join("\n").trim();
 }
 
 function buildMenu2() {
     const p = CONFIG.PREFIX;
-    const guide = (title, items) => box(title, items.map(([c, d]) => `*${p}${c}*\n│    ↳ _${d}_`));
+    const up = formatUptime(Date.now() - startTime);
+    const items = [
+        ["menu / menu2 / menu3 / menu4", "Command menus"],
+        ["settings", "Live ON/OFF buttons"],
+        ["ping / ping2", "Latency & RAM"],
+        ["mode public|private", "Access mode"],
+        ["btnmode on|off", "Buttons or numbers"],
+        ["autostatusview on|off", "Auto view"],
+        ["alwaysonline on|off", "Keep online"],
+        ["autodl on|off", "Chat downloader"],
+        ["autoreact on|off", "Auto reactions"],
+        ["autobgm on|off", "Auto BGM"],
+        ["play / song <q>", "Search & audio"],
+        ["ytmp4 <url>", "Download MP4"],
+        ["mp3", "Video to MP3"],
+        ["tourl", "Media to URL"],
+        ["age <YYYY-MM-DD>", "Age calculator"],
+        ["image <prompt>", "AI image"],
+        ["pair <num>", "Pairing code"],
+        ["connect <SID>", "Multi-session connect"],
+    ];
     return [
-        banner("Command Guide"),
-        guide("GENERAL", [
-            ["menu / menu2 / menu3 / menu4", "Command menus"],
-            ["settings", "Live ON/OFF buttons"],
-            ["ping / ping2 / alive / uptime / owner", "Diagnostics & info"],
-            ["sessions", "Extra linked sessions"],
-            ["mode public|private", "Access mode"],
-            ["btnmode on|off", "Buttons or numbers"],
-        ]),
-        guide("AUTOMATION", [
-            ["autostatusview on|off", "Auto view"],
-            ["alwaysonline on|off", "Keep online"],
-            ["autodl on|off", "Chat downloader"],
-            ["autoreact on|off", "Auto reactions"],
-            ["autobgm on|off", "Auto BGM"],
-        ]),
-        guide("API & CUSTOM", [
-            ["apis", "Configured APIs list"],
-            ["setapi <name|url> [key]", "Switch/add API or set key"],
-            ["delapi <name>", "Remove saved API"],
-            ["setkey / apikey <key>", "Set or view API key"],
-            ["apitest [name|url]", "Test API latency"],
-            ["addcmd <name> <reply>", "Add custom command"],
-            ["delcmd <name>", "Delete custom command"],
-            ["listcmd", "Show custom commands"],
-            ["realod", "Reload config & cmds"],
-        ]),
-        guide("MEDIA, TOOLS & CONNECT", [
-            ["play / song <q|url>", "Search & play music"],
-            ["audiomack <url>", "Audiomack audio download"],
-            ["songinfo <q>", "Song details"],
-            ["mp3", "Video to MP3"],
-            ["image <prompt>", "AI image"],
-            ["calc <expr>", "Math calculator"],
-            ["shorten <url>", "URL headers/status check"],
-            ["pair <num>", "Pairing code"],
-            ["connect <SID>", "Multi-session connect"],
-        ]),
-    ].join("\n\n");
-}
-
-function buildMenu3(userName) {
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    return [
-        banner("Categories"),
-        box("DASHBOARD", [
-            `🙋 User : ${userName}`,
-            `👑 Owner : ${CONFIG.OWNER_NAME}`,
-            `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
-            `👥 Users : ${knownUsers.size}`,
-        ]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4 • alive • uptime • owner • sessions"]),
-        box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
-        box("API & CMD", ["apis • setapi • delapi • setkey • apikey • apitest", "addcmd • delcmd • listcmd • realod"]),
-        box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH & TOOLS", ["play • song • audiomack • songinfo • image • calc • shorten"]),
-        box("EDIT", ["mp3"]),
-        box("CONNECT", ["pair • connect", "rahulaiconnect="]),
-        box("STATUS", ["send • sent • give"]),
-        `_Prefix: ${CONFIG.PREFIX} · send/sent/give la prefix nako._`,
-    ].join("\n\n");
+        `✦ *${CONFIG.BOT_NAME} COMMAND DECK*`,
+        `⏱ ${up} · Prefix: ${p}`,
+        ``,
+        ...items.map(([c, d]) => `◆ *${p}${c}*\n     _${d}_`),
+    ].join("\n");
 }
 
 function buildMenu4() {
     return [
-        banner("Quick Menu"),
-        box("HELLO 👋", [
-            "Khalcha button tap kara",
-            "ani command chalva.",
-            `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`,
-        ]),
-    ].join("\n\n");
+        `⚡ *${CONFIG.BOT_NAME} TAP MENU* ⚡`,
+        ``,
+        `Hello 👋`,
+        `Khalcha button tap kara ani`,
+        `command select kara.`,
+        ``,
+        `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`,
+    ].join("\n");
 }
 
-function menuTitle(page) {
-    const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
-    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
-}
-
-async function sendSettings(sock, jid, quoted, changed = "") {
-    await buttonJs.send(sock, jid, quoted, {
-        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`,
-        text: (changed ? `✅ ${changed}\n\n` : "") + buildSettingsText(),
-        buttons: buttonJs.buildSettingsButtons(settings),
-    });
+function buildMenu3(userName) {
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const platform = os.platform() === "linux" ? "Linux" : os.platform();
+    return [
+        `# *${CONFIG.BOT_NAME}*`,
+        `_v2 · ${settings.mode} mode · ${platform}_`,
+        ``,
+        `*Owner:* ${CONFIG.OWNER_NAME}`,
+        `*User:* ${userName}`,
+        `*Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `*Users:* ${knownUsers.size}`,
+        ``,
+        `*GENERAL*`,
+        menuGrid(["menu", "menu2", "menu3", "menu4"]),
+        `*SETTINGS*`,
+        menuGrid(["settings", "mode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"]),
+        `*SYSTEM*`,
+        menuGrid(["ping", "ping2"]),
+        `*SEARCH & MEDIA*`,
+        menuGrid(["play", "song", "ytmp4", "image"]),
+        `*TOOLS*`,
+        menuGrid(["mp3", "tourl", "age"]),
+        `*CONNECT*`,
+        menuGrid(["pair", "connect", "rahulaiconnect="]),
+        `*STATUS*`,
+        menuGrid(["send", "sent", "give"]),
+        `_Prefix: ${CONFIG.PREFIX} · send/sent/give status la reply kara (prefix nako)._`,
+    ].join("\n");
 }
 
 function buildSettingsText() {
-    const flag = (v) => (v ? "🟢 ON" : "🔴 OFF");
+    const flag = (v) => (v ? "ON ✅" : "OFF ❌");
     return [
-        banner("Live Settings"),
-        box("STATUS", [
-            `📶 Mode : *${settings.mode.toUpperCase()}*`,
-            `🔗 Sessions : *${extraSockets.size}*`,
-            `🌐 Active API : *${apiConfig.active}*`,
-            `🔑 API Key : *${maskApiKey(CONFIG.API_KEY)}*`,
-        ]),
-        box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
-        `👇 _ON/OFF sathi khali tap kara_`,
-    ].join("\n\n");
+        `⚙️ *${CONFIG.BOT_NAME} LIVE SETTINGS*`,
+        `━━━━━━━━━━━━━━━━━━`,
+        `• Mode: *${settings.mode.toUpperCase()}*`,
+        `• Extra Sessions: *${extraSockets.size}*`,
+        `• AutoStatusView: *${flag(settings.autostatusview)}*`,
+        `• AlwaysOnline: *${flag(settings.alwaysonline)}*`,
+        `• AutoDL: *${flag(settings.autodl)}*`,
+        `• AutoReact: *${flag(settings.autoreact)}*`,
+        `• AutoBGM: *${flag(settings.autobgm)}*`,
+        `━━━━━━━━━━━━━━━━━━`,
+        `Tap buttons below to toggle ON/OFF.`,
+    ].join("\n");
 }
 
 // ===================== AUTODL HELPER =====================
@@ -1284,17 +982,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
         for (let msg of messages) {
             if (!msg?.message) continue;
 
-            const msgId = msg.key?.id;
-            if (msgId) {
-                const dedupKey = `${isExtra ? "ex" : "pr"}:${msg.key.remoteJid || ""}:${msgId}:${msg.message.pollUpdateMessage ? "poll" : "msg"}`;
-                if (processedMsgIds.has(dedupKey)) continue;
-                processedMsgIds.add(dedupKey);
-                if (processedMsgIds.size > 5000) {
-                    const first = processedMsgIds.values().next().value;
-                    processedMsgIds.delete(first);
-                }
-            }
-
             const remoteJid = msg.key.remoteJid || "";
             const isStatus = remoteJid === "status@broadcast";
 
@@ -1313,12 +1000,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (isTap) {
                 const id = readPollTap(sock, msg);
                 if (!id) continue;
-                if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
-                if (/^(toggle_|\.menu|\.settings|\.mode )/.test(id)) {
-                    const pollId = msg.message.pollUpdateMessage.pollCreationMessageKey.id;
-                    pollButtons.delete(pollId);
-                    await sock.sendMessage(remoteJid, { delete: { remoteJid, id: pollId, fromMe: true } }).catch(() => {});
-                }
                 msg = { key: msg.key, pushName: msg.pushName, message: { conversation: id } };
             }
 
@@ -1346,8 +1027,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 if (key === "alwaysonline") {
                     await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
                 }
-                const label = TOGGLES.find(([k]) => k === key)[1];
-                await sendSettings(sock, remoteJid, msg, `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`);
+                await buttonJs.send(sock, remoteJid, msg, {
+                    text: buildSettingsText(),
+                    buttons: buttonJs.buildSettingsButtons(settings),
+                });
                 continue;
             }
 
@@ -1471,199 +1154,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             switch (cmd) {
-                case "calc": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}calc 125 * 4 + 10`);
-                    const res = safeEvalMath(query);
-                    if (res === null) return reply("❌ Invalid math expression.");
-                    await reply(`🧮 *CALC*\n• Expr: \`${query}\`\n• Result: *${res}*`);
-                    break;
-                }
-
-                case "shorten": {
-                    const targetUrl = extractFirstUrl(query);
-                    if (!targetUrl) return reply(`Usage: ${CONFIG.PREFIX}shorten https://example.com`);
-                    try {
-                        const r = await fetch(targetUrl, { redirect: "follow" });
-                        await reply(`🔗 *URL CHECK*\n• Final URL: ${r.url}\n• Status: *${r.status}*`);
-                    } catch (err) {
-                        await reply(`❌ URL check failed: ${err?.message || "error"}`);
-                    }
-                    break;
-                }
-
-                case "apis": {
-                    const entries = Object.entries(apiConfig.apis || {});
-                    const listText = entries.length
-                        ? entries.map(([k, v]) => `${k === apiConfig.active ? "✅" : "•"} *${k}*: ${v}`).join("\n")
-                        : "No APIs configured.";
-                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\nKey: *${maskApiKey(CONFIG.API_KEY)}*\n\n${listText}`);
-                    break;
-                }
-
-                case "setkey":
-                case "apikey": {
-                    if (!query) {
-                        return reply(`🔑 Active API Key: *${maskApiKey(CONFIG.API_KEY)}*\nUsage: ${CONFIG.PREFIX}${cmd} <sk_live_...>`);
-                    }
-                    const cleanKey = query.replace(/^env:[A-Z0-9_]+\s+/i, "").trim();
-                    saveApiKey(cleanKey);
-                    await reply(`✅ API Key updated & saved: *${maskApiKey(cleanKey)}*`);
-                    break;
-                }
-
-                case "setapi": {
-                    if (!query) {
-                        return reply(
-                            `Usage:\n• ${CONFIG.PREFIX}setapi <name|url>\n• ${CONFIG.PREFIX}setapi <name> <url> [key]\n• ${CONFIG.PREFIX}setapi <sk_live_...>`
-                        );
-                    }
-                    const parts = query.split(/\s+/);
-                    const first = parts[0];
-                    const second = parts.slice(1).join(" ").trim();
-
-                    if (isApiKeyToken(first) && !second) {
-                        saveApiKey(first);
-                        return reply(`✅ API Key saved: *${maskApiKey(first)}*\nActive API: *${apiConfig.active}*`);
-                    }
-
-                    if (/^https?:\/\//i.test(first)) {
-                        const url = first.replace(/\/+$/, "");
-                        const restParts = second.split(/\s+/).filter(Boolean);
-                        const maybeKey = restParts.find((p) => isApiKeyToken(p));
-                        const name = restParts.find((p) => !isApiKeyToken(p) && !/^env:/i.test(p)) || "custom";
-                        if (maybeKey) saveApiKey(maybeKey);
-                        apiConfig.apis[name] = url;
-                        apiConfig.active = name;
-                        saveApiConfig(apiConfig);
-                        return reply(`✅ Active API set to *${name}*:\n${url}${maybeKey ? `\n🔑 Key: *${maskApiKey(maybeKey)}*` : ""}`);
-                    }
-
-                    if (second && /^https?:\/\//i.test(second.split(/\s+/)[0])) {
-                        const name = first.toLowerCase();
-                        const restParts = second.split(/\s+/).filter(Boolean);
-                        const url = restParts[0].replace(/\/+$/, "");
-                        const maybeKey = restParts.slice(1).find((p) => isApiKeyToken(p));
-                        if (maybeKey) saveApiKey(maybeKey);
-                        apiConfig.apis[name] = url;
-                        apiConfig.active = name;
-                        saveApiConfig(apiConfig);
-                        return reply(`✅ Added & switched to *${name}*:\n${url}${maybeKey ? `\n🔑 Key: *${maskApiKey(maybeKey)}*` : ""}`);
-                    }
-
-                    const key = first.toLowerCase();
-                    if (!apiConfig.apis[key]) {
-                        return reply(`❌ API *${key}* sapadla nahi. Use: ${CONFIG.PREFIX}setapi ${key} https://...`);
-                    }
-                    apiConfig.active = key;
-                    saveApiConfig(apiConfig);
-                    await reply(`✅ Active API switched to *${key}*:\n${apiConfig.apis[key]}`);
-                    break;
-                }
-
-                case "delapi": {
-                    const key = (query || "").toLowerCase().trim();
-                    if (!key) return reply(`Usage: ${CONFIG.PREFIX}delapi <name>`);
-                    if (!apiConfig.apis[key]) return reply(`❌ API *${key}* sapadla nahi.`);
-                    if (key === "pakidev") return reply("❌ Default *pakidev* API delete hot nahi.");
-                    delete apiConfig.apis[key];
-                    if (apiConfig.active === key) apiConfig.active = "pakidev";
-                    saveApiConfig(apiConfig);
-                    await reply(`🗑️ Removed API *${key}*. Active: *${apiConfig.active}*`);
-                    break;
-                }
-
-                case "apitest": {
-                    const targetArg = query.trim();
-                    let label = apiConfig.active;
-                    let targetUrl = apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1";
-
-                    if (targetArg) {
-                        if (/^https?:\/\//i.test(targetArg)) {
-                            label = "custom";
-                            targetUrl = targetArg.replace(/\/+$/, "");
-                        } else if (apiConfig.apis?.[targetArg.toLowerCase()]) {
-                            label = targetArg.toLowerCase();
-                            targetUrl = apiConfig.apis[label];
-                        } else {
-                            return reply(`❌ Unknown API *${targetArg}*. Use ${CONFIG.PREFIX}apis`);
-                        }
-                    }
-
-                    const t0 = Date.now();
-                    try {
-                        const controller = new AbortController();
-                        const timer = setTimeout(() => controller.abort(), 10000);
-                        const r = await fetch(targetUrl, {
-                            headers: { ...getApiAuthHeaders() },
-                            signal: controller.signal,
-                        }).finally(() => clearTimeout(timer));
-                        const ms = Date.now() - t0;
-                        await reply(
-                            `🧪 *API TEST*\n• Name: *${label}*\n• URL: ${targetUrl}\n• Status: *${r.status} ${r.statusText}*\n• Latency: *${ms}ms*`
-                        );
-                    } catch (err) {
-                        const ms = Date.now() - t0;
-                        await reply(
-                            `❌ *API TEST FAILED*\n• Name: *${label}*\n• URL: ${targetUrl}\n• Latency: *${ms}ms*\n• Error: ${err?.message || "timeout"}`
-                        );
-                    }
-                    break;
-                }
-
-                case "addcmd": {
-                    const name = (args[0] || "").toLowerCase().replace(/^\.+/, "");
-                    const payload = args.slice(1).join(" ").trim();
-                    if (!name || !payload) {
-                        return reply(`Usage: ${CONFIG.PREFIX}addcmd <name> <reply text or api:/path>`);
-                    }
-                    customCommands[name] = payload;
-                    saveCustomCommands(customCommands);
-                    await reply(`✅ Custom command added: *${CONFIG.PREFIX}${name}*`);
-                    break;
-                }
-
-                case "delcmd": {
-                    const name = (query || "").toLowerCase().replace(/^\.+/, "").trim();
-                    if (!name) return reply(`Usage: ${CONFIG.PREFIX}delcmd <name>`);
-                    if (!Object.prototype.hasOwnProperty.call(customCommands, name)) {
-                        return reply(`❌ Custom command *${CONFIG.PREFIX}${name}* sapadla nahi.`);
-                    }
-                    delete customCommands[name];
-                    saveCustomCommands(customCommands);
-                    await reply(`🗑️ Deleted custom command: *${CONFIG.PREFIX}${name}*`);
-                    break;
-                }
-
-                case "listcmd": {
-                    const keys = Object.keys(customCommands || {});
-                    if (!keys.length) {
-                        return reply(`📜 Custom commands kahich nahit. Add kara: ${CONFIG.PREFIX}addcmd <name> <text>`);
-                    }
-                    const lines = keys.map((k) => `• ${CONFIG.PREFIX}${k} → ${customCommands[k]}`);
-                    await reply(`📜 *Custom Commands (${keys.length})*\n\n${lines.join("\n")}`);
-                    break;
-                }
-
-                case "realod":
-                case "reload": {
-                    settings = loadSettings();
-                    apiConfig = loadApiConfig();
-                    customCommands = loadCustomCommands();
-                    CONFIG.SESSION_ID = String(process.env.SESSION_ID || CONFIG.SESSION_ID || "").trim();
-                    CONFIG.API_KEY = String(process.env.API_KEY || process.env.SONG_API_KEY || loadSavedApiKey() || "").trim();
-                    await reply(
-                        `🔄 *${CONFIG.BOT_NAME} RELOADED*\n` +
-                        `• Mode: *${settings.mode.toUpperCase()}*\n` +
-                        `• Active API: *${apiConfig.active}* (${Object.keys(apiConfig.apis).length})\n` +
-                        `• Key: *${maskApiKey(CONFIG.API_KEY)}*\n` +
-                        `• Custom Cmds: *${Object.keys(customCommands).length}*`
-                    );
-                    break;
-                }
-
                 case "connect": {
                     if (!query) {
-                        return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
+                        return buttonJs.send(sock, remoteJid, msg, {
+                            text: `Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`,
+                            buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
+                        });
                     }
                     await connectWithSessionId(sock, remoteJid, msg, query);
                     break;
@@ -1673,7 +1169,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        page: 1, title: menuTitle(1), text: buildMenu(),
+                        text: buildMenu(),
                         buttons: [
                             { id: "cmd_menu2", text: "📖 Menu V2" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1687,7 +1183,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        page: 2, title: menuTitle(2), text: buildMenu2(),
+                        text: buildMenu2(),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1700,7 +1196,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        page: 3, title: menuTitle(3), text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
+                        text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_menu2", text: "📖 Menu V2" },
@@ -1714,7 +1210,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        page: 4, title: menuTitle(4), text: buildMenu4(),
+                        text: buildMenu4(),
                         buttons: [
                             { id: "cmd_settings", text: "⚙️ Settings" },
                             { id: "cmd_ping", text: "🏓 Ping" },
@@ -1728,13 +1224,117 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${CONFIG.PREFIX}btnmode on | off`);
                     settings.buttons = stateArg === "on";
                     saveSettings(settings);
-                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons(), `✅ Buttons ON\n\n${menuTitle(1)}`);
-                    else await reply(`✅ Buttons *OFF*`);
+                    await reply(`✅ Buttons *${stateArg.toUpperCase()}*`);
+                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons());
                     break;
                 }
 
                 case "status": {
                     await reply("📸 Status la reply karun *send*, *sent* kiva *give* pathva.");
+                    break;
+                }
+
+                case "tourl":
+                case "upload":
+                case "geturl":
+                case "uguu": {
+                    const quotedMedia = findQuotedMedia(msg);
+                    if (!quotedMedia) {
+                        return reply(
+                            `┏━━━━━━━━━━━━━━━━━━━━┓\n` +
+                            `┃ ᴇʀʀᴏʀ\n┃\n` +
+                            `┃ ᴘʟᴇᴀꜱᴇ ʀᴇᴘʟʏ ᴛᴏ ᴀɴ\n` +
+                            `┃ ɪᴍᴀɢᴇ, ᴠɪᴅᴇᴏ, ᴏʀ ᴀᴜᴅɪᴏ\n┃\n` +
+                            `┃ ᴇxᴀᴍᴘʟᴇ: ${CONFIG.PREFIX}tourl\n` +
+                            `┗━━━━━━━━━━━━━━━━━━━━┛`
+                        );
+                    }
+
+                    await reply(
+                        `┏━━━━━━━━━━━━━━━━━━━━┓\n` +
+                        `┃ ᴜᴘʟᴏᴀᴅɪɴɢ...\n┃\n` +
+                        `┃ ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ ᴀ ᴍᴏᴍᴇɴᴛ\n` +
+                        `┗━━━━━━━━━━━━━━━━━━━━┛`
+                    );
+
+                    try {
+                        const stream = await downloadContentFromMessage(quotedMedia.media, quotedMedia.type);
+                        const chunks = [];
+                        for await (const chunk of stream) chunks.push(chunk);
+                        const buffer = Buffer.concat(chunks);
+                        if (!buffer.length) throw new Error("Failed to download quoted file");
+
+                        const uploadUrl = await uploadBufferToSamCdn(buffer);
+                        const fileSizeKB = (buffer.length / 1024).toFixed(2);
+                        const fileSizeMB = (buffer.length / (1024 * 1024)).toFixed(2);
+
+                        await reply(
+                            `┏━━━━━━━━━━━━━━━━━━━━┓\n` +
+                            `┃ ᴜᴘʟᴏᴀᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟ\n┃\n` +
+                            `┃ ᴛʏᴘᴇ: ${quotedMedia.type.toUpperCase()}\n` +
+                            `┃ ꜱɪᴢᴇ: ${fileSizeKB} ᴋʙ (${fileSizeMB} ᴍʙ)\n` +
+                            `┃ ᴜʀʟ: ${uploadUrl}\n┃\n` +
+                            `┃ ᴜᴘʟᴏᴀᴅᴇᴅ\n` +
+                            `┗━━━━━━━━━━━━━━━━━━━━┛`
+                        );
+                    } catch (err) {
+                        console.error("Tourl Error:", err);
+                        await reply(
+                            `┏━━━━━━━━━━━━━━━━━━━━┓\n` +
+                            `┃ ᴜᴘʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ\n┃\n` +
+                            `┃ ᴇʀʀᴏʀ: ${err?.message || "Upload failed"}\n┃\n` +
+                            `┃ ᴘʟᴇᴀꜱᴇ ᴛʀʏ ᴀɢᴀɪɴ\n` +
+                            `┗━━━━━━━━━━━━━━━━━━━━┛`
+                        );
+                    }
+                    break;
+                }
+
+                case "age":
+                case "agecalc":
+                case "agecalculator": {
+                    if (!query) {
+                        return reply(`Usage: ${CONFIG.PREFIX}age YYYY-MM-DD (or DD-MM-YYYY)\nExample: ${CONFIG.PREFIX}age 20-12-2006`);
+                    }
+                    const info = calculateAgeDetails(query);
+                    if (!info) return reply("❌ Invalid date format. Use `YYYY-MM-DD` or `DD-MM-YYYY`.");
+                    if (info.future) return reply("❌ Birthdate future madhe asu shakat nahi.");
+
+                    await reply(
+                        `🎂 *${CONFIG.BOT_NAME} AGE CALCULATOR*\n` +
+                        `━━━━━━━━━━━━━━━━━━\n` +
+                        `• DOB: *${info.formattedDob}*\n` +
+                        `• Age: *${info.years} years, ${info.months} months, ${info.days} days*\n` +
+                        `• Total Weeks: *${info.totalWeeks.toLocaleString()}*\n` +
+                        `• Total Days: *${info.totalDays.toLocaleString()}*\n` +
+                        `• Next Birthday: *${info.daysToBday === 0 ? "Today! 🎉" : `in ${info.daysToBday} days`}*`
+                    );
+                    break;
+                }
+
+                case "ytmp4":
+                case "video": {
+                    const targetUrl = extractFirstUrl(query) || extractFirstUrl(extractText({ message: msg.message?.extendedTextMessage?.contextInfo?.quotedMessage }));
+                    if (!targetUrl) {
+                        return reply(`Usage: ${CONFIG.PREFIX}ytmp4 <youtube_url>`);
+                    }
+                    await reply(`🎬 Downloading MP4 via *${CONFIG.BOT_NAME}*...`);
+                    try {
+                        const dl = await fetchAbzYtDownload(targetUrl);
+                        if (!dl.videoUrl) {
+                            return reply("❌ MP4 download link API kadun milala nahi.");
+                        }
+                        const res = await fetch(dl.videoUrl);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const buf = Buffer.from(await res.arrayBuffer());
+                        await sock.sendMessage(remoteJid, {
+                            video: buf,
+                            mimetype: "video/mp4",
+                            caption: `🎬 *${dl.title}*\n_${CONFIG.BOT_NAME}_`,
+                        }, { quoted: msg });
+                    } catch (err) {
+                        await reply(`❌ YTMP4 error: ${err?.message || "failed"}`);
+                    }
                     break;
                 }
 
@@ -1766,19 +1366,26 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "settings": {
-                    await sendSettings(sock, remoteJid, msg);
-                    break;
-                }
-
-                case "allcmd": {
-                    await reply(buildMenu());
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        text: buildSettingsText(),
+                        buttons: buttonJs.buildSettingsButtons(settings),
+                    });
                     break;
                 }
 
                 case "ping": {
                     const t0 = Date.now();
-                    await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
-                    await reply(`⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${Date.now() - t0}ms*`);
+                    const sent = await reply("🏓 Pinging...");
+                    const lat = Date.now() - t0;
+                    await buttonJs.send(sock, remoteJid, msg, {
+                        text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
+                        buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
+                    }).catch(() =>
+                        sock.sendMessage(remoteJid, {
+                            text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
+                            edit: sent?.key,
+                        })
+                    );
                     break;
                 }
 
@@ -1790,43 +1397,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• RAM: ${mem} MB\n` +
                         `• Mode: ${settings.mode.toUpperCase()}\n` +
                         `• Extra Sessions: ${extraSockets.size}\n` +
-                        `• Active API: ${apiConfig.active}\n` +
-                        `• Key: ${maskApiKey(CONFIG.API_KEY)}\n` +
                         `• Prefix: ${CONFIG.PREFIX}`
-                    );
-                    break;
-                }
-
-                case "alive": {
-                    const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
-                    await reply(
-                        `💚 *${CONFIG.BOT_NAME} IS ALIVE*\n` +
-                        `• Owner: ${CONFIG.OWNER_NAME}\n` +
-                        `• Uptime: ${formatUptime(Date.now() - startTime)}\n` +
-                        `• RAM: ${mem} MB\n` +
-                        `• Mode: ${settings.mode.toUpperCase()}\n` +
-                        `• Active API: ${apiConfig.active}`
-                    );
-                    break;
-                }
-
-                case "uptime": {
-                    await reply(`⏱️ *${CONFIG.BOT_NAME} Uptime:* ${formatUptime(Date.now() - startTime)}`);
-                    break;
-                }
-
-                case "owner": {
-                    await reply(`👑 *Owner:* ${CONFIG.OWNER_NAME}\n🤖 *Bot:* ${CONFIG.BOT_NAME}\n🔹 *Prefix:* ${CONFIG.PREFIX}`);
-                    break;
-                }
-
-                case "sessions": {
-                    const ids = Array.from(extraSockets.keys());
-                    await reply(
-                        `🔗 *${CONFIG.BOT_NAME} SESSIONS*\n` +
-                        `• Primary: Online (${isConnected ? "✅" : "❌"})\n` +
-                        `• Extra Count: ${ids.length}\n` +
-                        (ids.length ? ids.map((id) => `  - \`${id}\``).join("\n") : "")
                     );
                     break;
                 }
@@ -1838,8 +1409,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     }
                     settings.mode = nextMode;
                     saveSettings(settings);
-                    if (isTap && settings.buttons) await sendSettings(sock, remoteJid, msg, `Mode: ${nextMode.toUpperCase()}`);
-                    else await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
+                    await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
                     break;
                 }
 
@@ -1862,90 +1432,38 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
-                case "audiomack": {
-                    const quotedText =
-                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.conversation ||
-                        msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.extendedTextMessage?.text ||
-                        "";
-                    const targetUrl = extractFirstUrl(query || quotedText);
-                    if (!targetUrl) {
-                        return reply(`Usage: ${CONFIG.PREFIX}audiomack https://audiomack.com/...`);
-                    }
-                    await reply(`🎚️ Fetching Audiomack audio...`);
-                    const track = await resolveAudiomackUrl(targetUrl);
-                    if (!track?.audioUrl) {
-                        return reply(`❌ Audiomack audio sapadla nahi. API key/endpoint check kara.`);
-                    }
-                    try {
-                        await sock.sendMessage(remoteJid, {
-                            audio: { url: track.audioUrl },
-                            mimetype: "audio/mpeg",
-                            ptt: false,
-                        }, { quoted: msg });
-                    } catch {
-                        const audioRes = await fetch(track.audioUrl, { headers: { ...getApiAuthHeaders() } });
-                        if (audioRes.ok) {
-                            const rawBuf = Buffer.from(await audioRes.arrayBuffer());
-                            const mp3Buf = (await convertAudioBufferToMp3(rawBuf)) || rawBuf;
-                            await sock.sendMessage(remoteJid, {
-                                audio: mp3Buf,
-                                mimetype: "audio/mpeg",
-                                ptt: false,
-                            }, { quoted: msg });
-                        } else {
-                            await reply(`🎧 *${track.title}*\n🔗 ${track.audioUrl}`);
-                        }
-                    }
-                    break;
-                }
-
-                case "songinfo": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}songinfo <song name>`);
-                    const song = await searchAndResolveSong(query);
-                    await reply(
-                        `ℹ️ *SONG INFO*\n• Title: *${song.title}*\n• Audio: ${song.audioUrl ? "Available ✅" : "Fallback ❌"}\n• Link: ${song.watchUrl || "N/A"}`
-                    );
-                    break;
-                }
-
                 case "play":
                 case "song": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name or audiomack url>`);
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
                     await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
                     try {
-                        const song = await searchAndResolveSong(query);
-                        if (song.audioUrl) {
-                            await reply(`⏳ Download ho raha hai... *${song.title}*`);
-                            try {
-                                await sock.sendMessage(remoteJid, {
-                                    audio: { url: song.audioUrl },
-                                    mimetype: "audio/mpeg",
-                                    ptt: false,
-                                }, { quoted: msg });
-                                break;
-                            } catch {
-                                const audioRes = await fetch(song.audioUrl, { headers: { ...getApiAuthHeaders() } });
+                        const top = await searchYouTubeYts2(query);
+                        if (!top?.url) {
+                            return reply(`🔎 Found query: *${query}* (No video result from yts2).`);
+                        }
+
+                        let sentAudio = false;
+                        try {
+                            const dl = await fetchAbzYtDownload(top.url);
+                            if (dl.audioUrl) {
+                                const audioRes = await fetch(dl.audioUrl);
                                 if (audioRes.ok) {
-                                    const rawBuf = Buffer.from(await audioRes.arrayBuffer());
-                                    const mp3Buf = (await convertAudioBufferToMp3(rawBuf)) || rawBuf;
+                                    const audioBuf = Buffer.from(await audioRes.arrayBuffer());
                                     await sock.sendMessage(remoteJid, {
-                                        audio: mp3Buf,
+                                        audio: audioBuf,
                                         mimetype: "audio/mpeg",
                                         ptt: false,
                                     }, { quoted: msg });
-                                    break;
+                                    sentAudio = true;
                                 }
                             }
-                        }
+                        } catch {}
 
-                        if (song.watchUrl) {
-                            await sock.sendMessage(remoteJid, {
-                                ...(song.thumbnail ? { image: { url: song.thumbnail } } : {}),
-                                caption: `🎧 *${song.title}*\n🔗 ${song.watchUrl}\n_(Direct MP3 stream unavailable; set SONG_API_URL or .setapi for audio)_`,
-                            }, { quoted: msg }).catch(() => reply(`🎧 *${song.title}*\n🔗 ${song.watchUrl}`));
-                        } else {
-                            await reply(`❌ *${query}* sathi audio/result sapadla nahi. \`SONG_API_URL\` env madhe set kara kiwa \`.setapi\` vapra.`);
-                        }
+                        await sock.sendMessage(remoteJid, {
+                            ...(top.thumbnail
+                                ? { image: { url: top.thumbnail }, caption: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : ""}` }
+                                : { text: `🎧 *${top.title}*${top.duration ? `\n⏱ ${top.duration}` : ""}\n🔗 ${top.url}${sentAudio ? "\n✅ Audio sent!" : ""}` }),
+                        }, { quoted: msg });
                     } catch {
                         await reply(`❌ Could not fetch *${query}* right now.`);
                     }
@@ -1976,7 +1494,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
                         const data = await r.json();
                         if (r.ok && data?.code) {
-                            await reply(`🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n📱 Number: ${digits}\n🔢 Code: *${data.code}*`);
+                            await buttonJs.send(sock, remoteJid, msg, {
+                                text: `🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n📱 Number: ${digits}\n🔢 Code: *${data.code}*`,
+                                buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
+                            });
                         } else {
                             await reply(`❌ Pair error: ${data?.error || "Failed to generate code"}`);
                         }
@@ -1986,26 +1507,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
-                default: {
-                    if (Object.prototype.hasOwnProperty.call(customCommands, cmd)) {
-                        const target = String(customCommands[cmd] || "");
-                        if (target.startsWith("api:")) {
-                            const subPath = target.slice(4);
-                            const base = (apiConfig.apis?.[apiConfig.active] || "https://api.pakidev.com/v1").replace(/\/+$/, "");
-                            const fullUrl = `${base}${subPath.startsWith("/") ? "" : "/"}${subPath}${query ? (subPath.includes("?") ? "&" : "?") + "q=" + encodeURIComponent(query) : ""}`;
-                            try {
-                                const r = await fetch(fullUrl, { headers: { ...getApiAuthHeaders() } });
-                                const bodyText = await r.text();
-                                await reply(bodyText.slice(0, 3500) || `Empty response (${r.status})`);
-                            } catch (err) {
-                                await reply(`❌ Custom API cmd error: ${err?.message || "error"}`);
-                            }
-                        } else {
-                            await reply(target.replace(/\{query\}/g, query));
-                        }
-                    }
+                default:
                     break;
-                }
             }
         }
     });
