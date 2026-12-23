@@ -25,7 +25,7 @@
 ## ⚡ Quick Start
 
 ```text
-[1] PAIR CODE button  →  SESSION_ID मिळवा
+[1] PAIR CODE button  →  SESSION_ID copy
 [2] DEPLOY KOYEB      →  SESSION_ID paste करा
 [3] Deploy            →  Bot ONLINE ✅
 ```
