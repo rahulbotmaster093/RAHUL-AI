@@ -35,6 +35,8 @@ const CONFIG = {
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
     AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
     EXTRA_SESSIONS_DIR: path.join(os.tmpdir(), "rahul-ai-sessions"),
+    // "auto" = safe standard image/text + numbered menu (reliable); "interactive" = native_flow try first
+    BUTTONS_MODE: String(process.env.BUTTONS_MODE || "auto").toLowerCase(),
 };
 
 const DEFAULT_SETTINGS = {
@@ -209,7 +211,8 @@ const buttonJs = {
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const nativeButtons = [...(list ? [this.buildList()] : []), ...this.buildButtons(buttons)];
-        if (settings.buttons && nativeButtons.length > 0) {
+
+        if (settings.buttons && CONFIG.BUTTONS_MODE === "interactive" && nativeButtons.length > 0) {
             try {
                 return await this.sendInteractive(sock, jid, quoted, { text, imageUrl, footer: foot, nativeButtons });
             } catch (err) {
@@ -222,8 +225,8 @@ const buttonJs = {
             ...(list ? [] : buttons),
         ];
         const numbered = options.length
-            ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}`
-            : text;
+            ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
+            : `${text}\n\n_${foot}_`;
         const opts = quoted ? { quoted } : undefined;
         let sent;
         if (imageUrl) {
