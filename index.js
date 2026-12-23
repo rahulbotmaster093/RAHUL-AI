@@ -90,19 +90,34 @@ const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessio
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
 const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmode on)
 
-// Tap buttons for the main menus (WhatsApp poll: max 12 options)
-function menuButtons() {
+// Each menu page has its own tap buttons (WhatsApp poll: max 12 options)
+function menuButtons(page = 1) {
     const p = CONFIG.PREFIX;
-    return [
-        { id: `${p}menu`, text: "🏠 Main Menu" },
-        { id: `${p}menu2`, text: "📖 Command Guide" },
-        { id: `${p}menu3`, text: "🗂️ Categories" },
-        { id: `${p}menu4`, text: "⚡ Quick Menu" },
-        { id: `${p}settings`, text: "⚙️ Settings" },
-        { id: `${p}ping`, text: "🏓 Speed Test" },
-        { id: `${p}ping2`, text: "🛰️ System Info" },
-        { id: `${p}status`, text: "📸 Status Saver" },
-    ];
+    const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${p}${c}` });
+    const back = { id: `${p}menu`, text: "🏠 Main Menu" };
+    const flag = (k) => (settings[k] ? "ON ✅" : "OFF ❌");
+    const pages = {
+        1: [
+            { id: `${p}menu2`, text: "🎵 Media Commands" },
+            { id: `${p}menu3`, text: "🎛️ Control Commands" },
+            { id: `${p}menu4`, text: "⚡ Tool Commands" },
+            { id: `${p}settings`, text: "⚙️ Settings" },
+            { id: `${p}allcmd`, text: "📜 All Commands List" },
+        ],
+        2: [
+            cmd("play", "🎶"), cmd("song", "🎧"), cmd("mp3", "🎼"), cmd("image", "🖼️"),
+            cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"), back,
+        ],
+        3: [
+            ...TOGGLES.map(([key]) => ({ id: `toggle_${key}`, text: `${p}${key} ${flag(key)}` })),
+            cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
+        ],
+        4: [
+            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("status", "📸"), cmd("settings", "⚙️"),
+            cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
+        ],
+    };
+    return pages[page];
 }
 
 async function sendPollButtons(sock, jid, options, title = "") {
@@ -207,12 +222,12 @@ const buttonJs = {
             { id: `${CONFIG.PREFIX}btnmode off`, text: "🔢 Number Menu" },
         ];
     },
-    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "" }) {
+    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "", page = 1 }) {
         // Buttons ON: one single message (poll), the menu text is its heading
         const heading = title || text;
         if (settings.buttons && (list || buttons.length) && heading.length <= 255) {
             try {
-                return await sendPollButtons(sock, jid, list ? menuButtons() : buttons, heading);
+                return await sendPollButtons(sock, jid, list ? menuButtons(page) : buttons, heading);
             } catch (err) {
                 console.log("[BUTTONS] Poll send failed:", err?.message || err);
             }
@@ -718,19 +733,18 @@ function buildMenu4() {
     ].join("\n\n");
 }
 
-// Short headings for the single-message button menus (max 255 characters)
-function menuTitle(n, userName = "") {
-    const head = `⚡ ${CONFIG.BOT_NAME} ⚡`;
-    const up = formatUptime(Date.now() - startTime);
-    const mode = settings.mode.toUpperCase();
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    const body = {
-        1: `👑 ${CONFIG.OWNER_NAME}\n📶 ${mode} · ⏱ ${up}\n\n🎵 .play .song .mp3 .image\n🔗 .pair .connect\n📸 send · sent · give`,
-        2: `📖 Command Guide\n\n.play <song> · .image <text>\n.mp3 (video reply)\n.pair <number>\n.connect <SID>\n.mode public|private\n.btnmode on|off`,
-        3: `🗂️ Dashboard\n\n🙋 ${userName.slice(0, 30)}\n💾 Free RAM: ${mb(os.freemem())} MB\n👥 Users: ${knownUsers.size}\n🔗 Sessions: ${extraSockets.size}`,
-        4: `Quick Menu · ${mode} · ${up}`,
-    }[n];
-    return `${head}\n${body}\n\n👇 Tap kara`;
+// Short headings for the button menus (max 255 characters)
+function menuTitle(page) {
+    const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
+    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
+}
+
+async function sendSettings(sock, jid, quoted, changed = "") {
+    await buttonJs.send(sock, jid, quoted, {
+        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`,
+        text: (changed ? `✅ ${changed}\n\n` : "") + buildSettingsText(),
+        buttons: buttonJs.buildSettingsButtons(settings),
+    });
 }
 
 function buildSettingsText() {
@@ -839,6 +853,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (isTap) {
                 const id = readPollTap(sock, msg);
                 if (!id) continue;
+                if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
+                if (/^(toggle_|\.menu|\.settings|\.mode )/.test(id)) {
+                    const pollId = msg.message.pollUpdateMessage.pollCreationMessageKey.id;
+                    pollButtons.delete(pollId);
+                    await sock.sendMessage(remoteJid, { delete: { remoteJid, id: pollId, fromMe: true } }).catch(() => {});
+                }
                 msg = { key: msg.key, pushName: msg.pushName, message: { conversation: id } };
             }
 
@@ -866,10 +886,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 if (key === "alwaysonline") {
                     await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
                 }
-                await buttonJs.send(sock, remoteJid, msg, {
-                    title: `⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`, text: buildSettingsText(),
-                    buttons: buttonJs.buildSettingsButtons(settings),
-                });
+                const label = TOGGLES.find(([k]) => k === key)[1];
+                await sendSettings(sock, remoteJid, msg, `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`);
                 continue;
             }
 
@@ -995,10 +1013,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             switch (cmd) {
                 case "connect": {
                     if (!query) {
-                        return buttonJs.send(sock, remoteJid, msg, {
-                            text: `Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`,
-                            buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
-                        });
+                        return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
                     }
                     await connectWithSessionId(sock, remoteJid, msg, query);
                     break;
@@ -1008,7 +1023,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        title: menuTitle(1), text: buildMenu(),
+                        page: 1, title: menuTitle(1), text: buildMenu(),
                         buttons: [
                             { id: "cmd_menu2", text: "📖 Menu V2" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1022,7 +1037,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        title: menuTitle(2), text: buildMenu2(),
+                        page: 2, title: menuTitle(2), text: buildMenu2(),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1035,7 +1050,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        title: menuTitle(3, msg.pushName || senderJid.split("@")[0]), text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
+                        page: 3, title: menuTitle(3), text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_menu2", text: "📖 Menu V2" },
@@ -1049,7 +1064,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        title: menuTitle(4), text: buildMenu4(),
+                        page: 4, title: menuTitle(4), text: buildMenu4(),
                         buttons: [
                             { id: "cmd_settings", text: "⚙️ Settings" },
                             { id: "cmd_ping", text: "🏓 Ping" },
@@ -1101,20 +1116,19 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "settings": {
-                    await buttonJs.send(sock, remoteJid, msg, {
-                        title: `⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`, text: buildSettingsText(),
-                        buttons: buttonJs.buildSettingsButtons(settings),
-                    });
+                    await sendSettings(sock, remoteJid, msg);
+                    break;
+                }
+
+                case "allcmd": {
+                    await reply(buildMenu());
                     break;
                 }
 
                 case "ping": {
                     const t0 = Date.now();
                     await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
-                    await buttonJs.send(sock, remoteJid, msg, {
-                        text: `⚡ ${CONFIG.BOT_NAME} Pong!\n📶 Speed: ${Date.now() - t0}ms`,
-                        buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
-                    });
+                    await reply(`⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${Date.now() - t0}ms*`);
                     break;
                 }
 
@@ -1138,7 +1152,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     }
                     settings.mode = nextMode;
                     saveSettings(settings);
-                    await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
+                    if (isTap && settings.buttons) await sendSettings(sock, remoteJid, msg, `Mode: ${nextMode.toUpperCase()}`);
+                    else await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
                     break;
                 }
 
