@@ -33,10 +33,12 @@ const CONFIG = {
     API_KEY: String(
         process.env.API_KEY ||
         process.env.SONG_API_KEY ||
+        process.env.PAKIDEV_API_KEY ||
         "sk_live_49ecac3166614211d1632621bf8e796b98e8316565bc9655ba579d3715adc165"
     ).trim(),
     SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
     API_CONFIG_FILE: path.join(os.tmpdir(), "rahul-ai-apis.json"),
+    API_KEY_FILE: path.join(os.tmpdir(), "rahul-ai-api-key.json"),
     CUSTOM_CMDS_FILE: path.join(os.tmpdir(), "rahul-ai-custom-cmds.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000), // 10 min dedup window
@@ -71,6 +73,25 @@ function loadSettings() {
 function saveSettings(nextSettings) {
     try {
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
+    } catch {}
+}
+
+function loadSavedApiKey() {
+    try {
+        if (fs.existsSync(CONFIG.API_KEY_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(CONFIG.API_KEY_FILE, "utf8"));
+            const key = String(parsed?.apiKey || "").trim();
+            if (key) return key;
+        }
+    } catch {}
+    return CONFIG.API_KEY;
+}
+
+function saveApiKey(nextKey) {
+    const clean = String(nextKey || "").trim();
+    CONFIG.API_KEY = clean;
+    try {
+        fs.writeFileSync(CONFIG.API_KEY_FILE, JSON.stringify({ apiKey: clean }, null, 2));
     } catch {}
 }
 
@@ -139,6 +160,8 @@ function saveCustomCommands(nextCmds) {
 let settings = loadSettings();
 let apiConfig = loadApiConfig();
 let customCommands = loadCustomCommands();
+CONFIG.API_KEY = loadSavedApiKey();
+
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
@@ -177,16 +200,16 @@ function menuButtons(page = 1) {
             { id: `${p}allcmd`, text: "📜 All Commands List" },
         ],
         2: [
-            cmd("play", "🎶"), cmd("song", "🎧"), cmd("mp3", "🎼"), cmd("image", "🖼️"),
-            cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"), back,
+            cmd("play", "🎶"), cmd("song", "🎧"), cmd("songinfo", "ℹ️"), cmd("mp3", "🎼"),
+            cmd("image", "🖼️"), cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"), back,
         ],
         3: [
             ...TOGGLES.map(([key]) => ({ id: `toggle_${key}`, text: `${p}${key} ${flag(key)}` })),
             cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
         ],
         4: [
-            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("status", "📸"), cmd("settings", "⚙️"),
-            cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
+            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("apis", "🌐"), cmd("apitest", "🧪"),
+            cmd("status", "📸"), cmd("settings", "⚙️"), cmd("btnmode off", "🔢"), back,
         ],
     };
     return pages[page];
@@ -270,12 +293,14 @@ function menuSections() {
             row("btnmode off", "Buttons band, number menu"),
         ] },
         { title: "MEDIA", rows: [
-            row("play", "Song search"), row("song", "Song search"), row("mp3", "Video to MP3"),
-            row("image", "AI image"), row("pair", "Pairing code"),
+            row("play", "Song search"), row("song", "Song search"), row("songinfo", "Song details"),
+            row("mp3", "Video to MP3"), row("image", "AI image"), row("pair", "Pairing code"),
         ] },
         { title: "API & CUSTOM", rows: [
-            row("apis", "List APIs"), row("setapi", "Switch/add API"), row("apitest", "Test API"),
-            row("addcmd", "Add command"), row("listcmd", "List commands"), row("realod", "Reload config"),
+            row("apis", "List APIs"), row("setapi", "Switch/add API"), row("delapi", "Delete API"),
+            row("setkey", "Set API key"), row("apikey", "Show/set API key"), row("apitest", "Test API"),
+            row("addcmd", "Add command"), row("delcmd", "Delete command"), row("listcmd", "List commands"),
+            row("realod", "Reload config"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
@@ -557,6 +582,17 @@ function convertAudioBufferToMp3(inputBuffer) {
     });
 }
 
+function isApiKeyToken(str = "") {
+    return /^(sk_|pk_|rk_|ak_|live_|test_)[A-Za-z0-9_-]{12,}$/i.test(String(str || "").trim());
+}
+
+function maskApiKey(key = "") {
+    const k = String(key || "").trim();
+    if (!k) return "NONE";
+    if (k.length <= 10) return `${k.slice(0, 3)}***`;
+    return `${k.slice(0, 8)}...${k.slice(-4)}`;
+}
+
 function getApiAuthHeaders() {
     const key = String(CONFIG.API_KEY || "").trim();
     if (!key) return {};
@@ -687,6 +723,7 @@ async function searchAndResolveSong(query) {
             `${base}/search?q=${encodeURIComponent(query)}${keyParam}`,
         ]),
         `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(query)}&filter=videos`,
+        `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
         `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`,
     ].filter(Boolean);
 
@@ -707,7 +744,9 @@ async function searchAndResolveSong(query) {
             break;
         }
 
-        const list = Array.isArray(json.items)
+        const list = Array.isArray(json)
+            ? json
+            : Array.isArray(json.items)
             ? json.items
             : Array.isArray(json.results)
             ? json.results
@@ -717,7 +756,7 @@ async function searchAndResolveSong(query) {
         const top = list[0];
         if (top) {
             title = top.title || title;
-            thumbnail = top.thumbnail || top.thumbnails?.[0]?.url || thumbnail;
+            thumbnail = top.thumbnail || top.videoThumbnails?.[0]?.url || top.thumbnails?.[0]?.url || thumbnail;
             const rawHref = top.url || top.href || top.videoId || "";
             if (/^[A-Za-z0-9_-]{11}$/.test(rawHref)) {
                 watchUrl = `https://www.youtube.com/watch?v=${rawHref}`;
@@ -1007,8 +1046,8 @@ async function sendTableMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
         ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA", ["play", "song", "mp3", "image"]],
-        ["API & CMD", ["apis", "setapi", "apitest", "addcmd", "listcmd", "realod"]],
+        ["MEDIA", ["play", "song", "songinfo", "mp3", "image"]],
+        ["API & CMD", ["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -1084,11 +1123,12 @@ function buildMenu() {
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔗 Sessions : ${extraSockets.size}`,
             `🌐 API : ${apiConfig.active}`,
+            `🔑 Key : ${maskApiKey(CONFIG.API_KEY)}`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA", cmds(["play", "song", "mp3", "image", "pair"])),
-        box("🔌 API & CMD", cmds(["apis", "setapi", "apitest", "addcmd", "listcmd", "realod"])),
+        box("🎵 MEDIA", cmds(["play", "song", "songinfo", "mp3", "image", "pair"])),
+        box("🔌 API & CMD", cmds(["apis", "setapi", "delapi", "setkey", "apikey", "apitest", "addcmd", "delcmd", "listcmd", "realod"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -1115,14 +1155,18 @@ function buildMenu2() {
         ]),
         guide("API & CUSTOM", [
             ["apis", "Configured APIs list"],
-            ["setapi <name|url>", "Switch or add API"],
+            ["setapi <name|url> [key]", "Switch/add API or set key"],
+            ["delapi <name>", "Remove saved API"],
+            ["setkey / apikey <key>", "Set or view API key"],
             ["apitest [name|url]", "Test API latency"],
             ["addcmd <name> <reply>", "Add custom command"],
+            ["delcmd <name>", "Delete custom command"],
             ["listcmd", "Show custom commands"],
             ["realod", "Reload config & cmds"],
         ]),
         guide("MEDIA & CONNECT", [
-            ["play / song <q>", "Search music"],
+            ["play / song <q>", "Search & play music"],
+            ["songinfo <q>", "Song details"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
             ["pair <num>", "Pairing code"],
@@ -1143,9 +1187,9 @@ function buildMenu3(userName) {
         ]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
         box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
-        box("API & CMD", ["apis • setapi • apitest", "addcmd • listcmd • realod"]),
+        box("API & CMD", ["apis • setapi • delapi • setkey • apikey • apitest", "addcmd • delcmd • listcmd • realod"]),
         box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH", ["play • song • image"]),
+        box("SEARCH", ["play • song • songinfo • image"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
@@ -1186,6 +1230,7 @@ function buildSettingsText() {
             `📶 Mode : *${settings.mode.toUpperCase()}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
             `🌐 Active API : *${apiConfig.active}*`,
+            `🔑 API Key : *${maskApiKey(CONFIG.API_KEY)}*`,
         ]),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
         `👇 _ON/OFF sathi khali tap kara_`,
@@ -1448,34 +1493,58 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const listText = entries.length
                         ? entries.map(([k, v]) => `${k === apiConfig.active ? "✅" : "•"} *${k}*: ${v}`).join("\n")
                         : "No APIs configured.";
-                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\nKey: *${CONFIG.API_KEY ? "SET ✅" : "NONE ❌"}*\n\n${listText}`);
+                    await reply(`🌐 *${CONFIG.BOT_NAME} APIs*\nActive: *${apiConfig.active}*\nKey: *${maskApiKey(CONFIG.API_KEY)}*\n\n${listText}`);
+                    break;
+                }
+
+                case "setkey":
+                case "apikey": {
+                    if (!query) {
+                        return reply(`🔑 Active API Key: *${maskApiKey(CONFIG.API_KEY)}*\nUsage: ${CONFIG.PREFIX}${cmd} <sk_live_...>`);
+                    }
+                    const cleanKey = query.replace(/^env:[A-Z0-9_]+\s+/i, "").trim();
+                    saveApiKey(cleanKey);
+                    await reply(`✅ API Key updated & saved: *${maskApiKey(cleanKey)}*`);
                     break;
                 }
 
                 case "setapi": {
                     if (!query) {
-                        return reply(`Usage: ${CONFIG.PREFIX}setapi <name|url>  OR  ${CONFIG.PREFIX}setapi <name> <url>`);
+                        return reply(
+                            `Usage:\n• ${CONFIG.PREFIX}setapi <name|url>\n• ${CONFIG.PREFIX}setapi <name> <url> [key]\n• ${CONFIG.PREFIX}setapi <sk_live_...>`
+                        );
                     }
                     const parts = query.split(/\s+/);
                     const first = parts[0];
                     const second = parts.slice(1).join(" ").trim();
 
-                    if (/^https?:\/\//i.test(first)) {
-                        const url = first.replace(/\/+$/, "");
-                        const name = second || "custom";
-                        apiConfig.apis[name] = url;
-                        apiConfig.active = name;
-                        saveApiConfig(apiConfig);
-                        return reply(`✅ Active API set to *${name}*:\n${url}`);
+                    if (isApiKeyToken(first) && !second) {
+                        saveApiKey(first);
+                        return reply(`✅ API Key saved: *${maskApiKey(first)}*\nActive API: *${apiConfig.active}*`);
                     }
 
-                    if (second && /^https?:\/\//i.test(second)) {
-                        const name = first.toLowerCase();
-                        const url = second.replace(/\/+$/, "");
+                    if (/^https?:\/\//i.test(first)) {
+                        const url = first.replace(/\/+$/, "");
+                        const restParts = second.split(/\s+/).filter(Boolean);
+                        const maybeKey = restParts.find((p) => isApiKeyToken(p));
+                        const name = restParts.find((p) => !isApiKeyToken(p) && !/^env:/i.test(p)) || "custom";
+                        if (maybeKey) saveApiKey(maybeKey);
                         apiConfig.apis[name] = url;
                         apiConfig.active = name;
                         saveApiConfig(apiConfig);
-                        return reply(`✅ Added & switched to *${name}*:\n${url}`);
+                        return reply(`✅ Active API set to *${name}*:\n${url}${maybeKey ? `\n🔑 Key: *${maskApiKey(maybeKey)}*` : ""}`);
+                    }
+
+                    if (second && /^https?:\/\//i.test(second.split(/\s+/)[0])) {
+                        const name = first.toLowerCase();
+                        const restParts = second.split(/\s+/).filter(Boolean);
+                        const url = restParts[0].replace(/\/+$/, "");
+                        const maybeKey = restParts.slice(1).find((p) => isApiKeyToken(p));
+                        if (maybeKey) saveApiKey(maybeKey);
+                        apiConfig.apis[name] = url;
+                        apiConfig.active = name;
+                        saveApiConfig(apiConfig);
+                        return reply(`✅ Added & switched to *${name}*:\n${url}${maybeKey ? `\n🔑 Key: *${maskApiKey(maybeKey)}*` : ""}`);
                     }
 
                     const key = first.toLowerCase();
@@ -1485,6 +1554,18 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     apiConfig.active = key;
                     saveApiConfig(apiConfig);
                     await reply(`✅ Active API switched to *${key}*:\n${apiConfig.apis[key]}`);
+                    break;
+                }
+
+                case "delapi": {
+                    const key = (query || "").toLowerCase().trim();
+                    if (!key) return reply(`Usage: ${CONFIG.PREFIX}delapi <name>`);
+                    if (!apiConfig.apis[key]) return reply(`❌ API *${key}* sapadla nahi.`);
+                    if (key === "pakidev") return reply("❌ Default *pakidev* API delete hot nahi.");
+                    delete apiConfig.apis[key];
+                    if (apiConfig.active === key) apiConfig.active = "pakidev";
+                    saveApiConfig(apiConfig);
+                    await reply(`🗑️ Removed API *${key}*. Active: *${apiConfig.active}*`);
                     break;
                 }
 
@@ -1538,6 +1619,18 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
 
+                case "delcmd": {
+                    const name = (query || "").toLowerCase().replace(/^\.+/, "").trim();
+                    if (!name) return reply(`Usage: ${CONFIG.PREFIX}delcmd <name>`);
+                    if (!Object.prototype.hasOwnProperty.call(customCommands, name)) {
+                        return reply(`❌ Custom command *${CONFIG.PREFIX}${name}* sapadla nahi.`);
+                    }
+                    delete customCommands[name];
+                    saveCustomCommands(customCommands);
+                    await reply(`🗑️ Deleted custom command: *${CONFIG.PREFIX}${name}*`);
+                    break;
+                }
+
                 case "listcmd": {
                     const keys = Object.keys(customCommands || {});
                     if (!keys.length) {
@@ -1554,11 +1647,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     apiConfig = loadApiConfig();
                     customCommands = loadCustomCommands();
                     CONFIG.SESSION_ID = String(process.env.SESSION_ID || CONFIG.SESSION_ID || "").trim();
-                    CONFIG.API_KEY = String(process.env.API_KEY || process.env.SONG_API_KEY || CONFIG.API_KEY || "").trim();
+                    CONFIG.API_KEY = String(process.env.API_KEY || process.env.SONG_API_KEY || loadSavedApiKey() || "").trim();
                     await reply(
                         `🔄 *${CONFIG.BOT_NAME} RELOADED*\n` +
                         `• Mode: *${settings.mode.toUpperCase()}*\n` +
                         `• Active API: *${apiConfig.active}* (${Object.keys(apiConfig.apis).length})\n` +
+                        `• Key: *${maskApiKey(CONFIG.API_KEY)}*\n` +
                         `• Custom Cmds: *${Object.keys(customCommands).length}*`
                     );
                     break;
@@ -1696,6 +1790,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• Mode: ${settings.mode.toUpperCase()}\n` +
                         `• Extra Sessions: ${extraSockets.size}\n` +
                         `• Active API: ${apiConfig.active}\n` +
+                        `• Key: ${maskApiKey(CONFIG.API_KEY)}\n` +
                         `• Prefix: ${CONFIG.PREFIX}`
                     );
                     break;
@@ -1729,6 +1824,15 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
                     }
                     await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+
+                case "songinfo": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}songinfo <song name>`);
+                    const song = await searchAndResolveSong(query);
+                    await reply(
+                        `ℹ️ *SONG INFO*\n• Title: *${song.title}*\n• Audio: ${song.audioUrl ? "Available ✅" : "Fallback ❌"}\n• Link: ${song.watchUrl || "N/A"}`
+                    );
                     break;
                 }
 
