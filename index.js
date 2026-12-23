@@ -105,12 +105,12 @@ function menuButtons() {
     ];
 }
 
-async function sendPollButtons(sock, jid, options) {
+async function sendPollButtons(sock, jid, options, title = "") {
     const list = options.slice(0, 12);
     // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
-        poll: { name: `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
+        poll: { name: title || `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
     });
     const secret = sent?.message?.messageContextInfo?.messageSecret;
     if (sent?.key?.id && secret) {
@@ -207,11 +207,18 @@ const buttonJs = {
             { id: `${CONFIG.PREFIX}btnmode off`, text: "🔢 Number Menu" },
         ];
     },
-    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false }) {
+    async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "" }) {
+        // Buttons ON: one single message (poll), the menu text is its heading
+        const heading = title || text;
+        if (settings.buttons && (list || buttons.length) && heading.length <= 255) {
+            try {
+                return await sendPollButtons(sock, jid, list ? menuButtons() : buttons, heading);
+            } catch (err) {
+                console.log("[BUTTONS] Poll send failed:", err?.message || err);
+            }
+        }
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
-        const options = settings.buttons
-            ? []
-            : list
+        const options = list
                 ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
                 : buttons;
         const numbered = options.length
@@ -230,13 +237,6 @@ const buttonJs = {
         if (sent?.key?.id && options.length) {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
-        }
-        if (settings.buttons && (list || buttons.length)) {
-            try {
-                await sendPollButtons(sock, jid, list ? menuButtons() : buttons);
-            } catch (err) {
-                console.log("[BUTTONS] Poll send failed:", err?.message || err);
-            }
         }
         return sent;
     },
@@ -718,6 +718,21 @@ function buildMenu4() {
     ].join("\n\n");
 }
 
+// Short headings for the single-message button menus (max 255 characters)
+function menuTitle(n, userName = "") {
+    const head = `⚡ ${CONFIG.BOT_NAME} ⚡`;
+    const up = formatUptime(Date.now() - startTime);
+    const mode = settings.mode.toUpperCase();
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const body = {
+        1: `👑 ${CONFIG.OWNER_NAME}\n📶 ${mode} · ⏱ ${up}\n\n🎵 .play .song .mp3 .image\n🔗 .pair .connect\n📸 send · sent · give`,
+        2: `📖 Command Guide\n\n.play <song> · .image <text>\n.mp3 (video reply)\n.pair <number>\n.connect <SID>\n.mode public|private\n.btnmode on|off`,
+        3: `🗂️ Dashboard\n\n🙋 ${userName.slice(0, 30)}\n💾 Free RAM: ${mb(os.freemem())} MB\n👥 Users: ${knownUsers.size}\n🔗 Sessions: ${extraSockets.size}`,
+        4: `Quick Menu · ${mode} · ${up}`,
+    }[n];
+    return `${head}\n${body}\n\n👇 Tap kara`;
+}
+
 function buildSettingsText() {
     const flag = (v) => (v ? "🟢 ON" : "🔴 OFF");
     return [
@@ -852,7 +867,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
                 }
                 await buttonJs.send(sock, remoteJid, msg, {
-                    text: buildSettingsText(),
+                    title: `⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`, text: buildSettingsText(),
                     buttons: buttonJs.buildSettingsButtons(settings),
                 });
                 continue;
@@ -993,7 +1008,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        text: buildMenu(),
+                        title: menuTitle(1), text: buildMenu(),
                         buttons: [
                             { id: "cmd_menu2", text: "📖 Menu V2" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1007,7 +1022,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        text: buildMenu2(),
+                        title: menuTitle(2), text: buildMenu2(),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_settings", text: "⚙️ Settings" },
@@ -1020,7 +1035,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
+                        title: menuTitle(3, msg.pushName || senderJid.split("@")[0]), text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_menu2", text: "📖 Menu V2" },
@@ -1034,7 +1049,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
-                        text: buildMenu4(),
+                        title: menuTitle(4), text: buildMenu4(),
                         buttons: [
                             { id: "cmd_settings", text: "⚙️ Settings" },
                             { id: "cmd_ping", text: "🏓 Ping" },
@@ -1048,8 +1063,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${CONFIG.PREFIX}btnmode on | off`);
                     settings.buttons = stateArg === "on";
                     saveSettings(settings);
-                    await reply(`✅ Buttons *${stateArg.toUpperCase()}*`);
-                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons());
+                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons(), `✅ Buttons ON\n\n${menuTitle(1)}`);
+                    else await reply(`✅ Buttons *OFF*`);
                     break;
                 }
 
@@ -1087,7 +1102,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
                 case "settings": {
                     await buttonJs.send(sock, remoteJid, msg, {
-                        text: buildSettingsText(),
+                        title: `⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`, text: buildSettingsText(),
                         buttons: buttonJs.buildSettingsButtons(settings),
                     });
                     break;
@@ -1095,17 +1110,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
                 case "ping": {
                     const t0 = Date.now();
-                    const sent = await reply("🏓 Pinging...");
-                    const lat = Date.now() - t0;
+                    await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
                     await buttonJs.send(sock, remoteJid, msg, {
-                        text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
+                        text: `⚡ ${CONFIG.BOT_NAME} Pong!\n📶 Speed: ${Date.now() - t0}ms`,
                         buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
-                    }).catch(() =>
-                        sock.sendMessage(remoteJid, {
-                            text: `⚡ *${CONFIG.BOT_NAME} Pong!*\n📶 Speed: *${lat}ms*`,
-                            edit: sent?.key,
-                        })
-                    );
+                    });
                     break;
                 }
 
@@ -1197,10 +1206,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
                         const data = await r.json();
                         if (r.ok && data?.code) {
-                            await buttonJs.send(sock, remoteJid, msg, {
-                                text: `🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n📱 Number: ${digits}\n🔢 Code: *${data.code}*`,
-                                buttons: [{ id: "cmd_menu", text: "📋 Menu" }],
-                            });
+                            await reply(`🔐 *${CONFIG.BOT_NAME} PAIR CODE*\n📱 Number: ${digits}\n🔢 Code: *${data.code}*`);
                         } else {
                             await reply(`❌ Pair error: ${data?.error || "Failed to generate code"}`);
                         }
