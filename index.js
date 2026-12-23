@@ -262,7 +262,7 @@ const buttonJs = {
             );
         }
 
-        // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu) unless forceImageCaption is true (e.g. Tables Menu V2)
+        // btnmode ON: send ONLY button/poll menu (no duplicate text/image menu) unless forceImageCaption is true (Tables Menu V2)
         if (settings.buttons && isMenuPayload && !forceImageCaption) {
             try {
                 return await sendPollButtons(
@@ -1079,62 +1079,44 @@ function buildMenu() {
     ].join("\n").trim();
 }
 
-// Tables Menu V2 (clean ASCII tables inside image caption)
-function padCell(str, width) {
-    const s = String(str ?? "");
-    return s.length >= width ? s.slice(0, width) : s + " ".repeat(width - s.length);
-}
-
-function formatAsciiTable(headers, rows, widths) {
-    const line = (l, m, r) => l + widths.map((w) => "─".repeat(w + 2)).join(m) + r;
-    const rowStr = (cells) => "│ " + cells.map((c, i) => padCell(c, widths[i])).join(" │ ") + " │";
-    return [
-        line("┌", "┬", "┐"),
-        rowStr(headers),
-        line("├", "┼", "┤"),
-        ...rows.map(rowStr),
-        line("└", "┴", "┘"),
-    ].join("\n");
-}
-
-function buildMenu2() {
+// Clean WhatsApp-friendly Tables Menu V2 (no line-wrapping box borders)
+function buildMenu2(userName = "USER") {
     const p = settings.noPrefix ? "" : CONFIG.PREFIX;
     const up = formatUptime(Date.now() - startTime);
-    const onOff = (v) => (v ? "ON" : "OFF");
+    const onOff = (v) => (v ? "ON ✅" : "OFF ❌");
+    const pairsTable = (rows) =>
+        "```\n" +
+        rows.map(([a, b]) => `${String(a).padEnd(15)} │ ${b}`).join("\n") +
+        "\n```";
 
-    const infoTable = formatAsciiTable(
-        ["BOT", "MODE", "PREFIX", "UPTIME"],
-        [[CONFIG.BOT_NAME, settings.mode.toUpperCase(), settings.noPrefix ? "NONE" : p, up.slice(0, 10)]],
-        [9, 7, 6, 10]
-    );
-
-    const menuTable = formatAsciiTable(
-        ["CMD", "STYLE"],
-        [
+    return [
+        `*${CONFIG.BOT_NAME}*`,
+        `_Tables Menu V2 · ${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
+        ``,
+        `*Owner:* ${CONFIG.OWNER_NAME}`,
+        `*User:* ${userName}`,
+        `*Uptime:* ${up}`,
+        `*Prefix:* ${settings.noPrefix ? "NO-PREFIX" : p}`,
+        `*Sessions:* ${extraSockets.size}`,
+        ``,
+        `*MENUS*`,
+        pairsTable([
             [`${p}menu`, "Classic"],
-            [`${p}menu2`, "Tables (Now)"],
+            [`${p}menu2`, "Tables V2"],
             [`${p}menu3`, "Grid"],
             [`${p}menu4`, "Poll"],
-        ],
-        [10, 26]
-    );
-
-    const toggleTable = formatAsciiTable(
-        ["FEATURE", "STATE", "CMD"],
-        [
-            ["StatusView", onOff(settings.autostatusview), `${p}autostatusview`],
-            ["AutoDL", onOff(settings.autodl), `${p}autodl`],
-            ["AutoReact", onOff(settings.autoreact), `${p}autoreact`],
-            ["Online", onOff(settings.alwaysonline), `${p}alwaysonline`],
-            ["AutoBGM", onOff(settings.autobgm), `${p}autobgm`],
-            ["NoPrefix", onOff(settings.noPrefix), `${p}noprefix`],
-        ],
-        [11, 5, 17]
-    );
-
-    const mediaTable = formatAsciiTable(
-        ["COMMAND", "ACTION"],
-        [
+        ]),
+        `*TOGGLES*`,
+        pairsTable([
+            ["StatusView", `${onOff(settings.autostatusview)} (${p}autostatusview)`],
+            ["AutoDL", `${onOff(settings.autodl)} (${p}autodl)`],
+            ["AutoReact", `${onOff(settings.autoreact)} (${p}autoreact)`],
+            ["Online", `${onOff(settings.alwaysonline)} (${p}alwaysonline)`],
+            ["AutoBGM", `${onOff(settings.autobgm)} (${p}autobgm)`],
+            ["NoPrefix", `${onOff(settings.noPrefix)} (${p}noprefix)`],
+        ]),
+        `*MEDIA & TOOLS*`,
+        pairsTable([
             [`${p}play / song`, "YT Audio"],
             [`${p}ytmp4`, "YT Video"],
             [`${p}mp3`, "Vid -> MP3"],
@@ -1144,13 +1126,9 @@ function buildMenu2() {
             [`${p}qr`, "QR Code"],
             [`${p}age`, "Age Calc"],
             [`${p}calc`, "Math Calc"],
-        ],
-        [15, 21]
-    );
-
-    const sysTable = formatAsciiTable(
-        ["COMMAND", "ACTION"],
-        [
+        ]),
+        `*SYSTEM & CONNECT*`,
+        pairsTable([
             [`${p}settings`, "Panel"],
             [`${p}mode`, "Public/Priv"],
             [`${p}setprefix`, "Prefix"],
@@ -1164,27 +1142,7 @@ function buildMenu2() {
             [`${p}update`, "Pull Repo"],
             [`${p}restart`, "Reboot"],
             ["send/sent/give", "Status Rep"],
-        ],
-        [15, 21]
-    );
-
-    return [
-        `📊 *${CONFIG.BOT_NAME} • TABLES MENU V2*`,
-        "```",
-        infoTable,
-        "",
-        "MENUS",
-        menuTable,
-        "",
-        "TOGGLES",
-        toggleTable,
-        "",
-        "MEDIA & TOOLS",
-        mediaTable,
-        "",
-        "SYSTEM & CONNECT",
-        sysTable,
-        "```",
+        ]),
     ].join("\n");
 }
 
@@ -1660,7 +1618,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         imageUrl: CONFIG.MENU_IMAGE,
                         list: true,
                         forceImageCaption: true,
-                        text: buildMenu2(),
+                        text: buildMenu2(msg.pushName || senderJid.split("@")[0]),
                         buttons: [
                             { id: "cmd_menu", text: "✦ Menu V1" },
                             { id: "cmd_menu3", text: "📋 Menu V3" },
