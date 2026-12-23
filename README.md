@@ -8,14 +8,27 @@
   <b>Owner:</b> RAHUL MASTER &nbsp;•&nbsp; <b>Runtime:</b> Node.js (ESM) &nbsp;•&nbsp; <b>Library:</b> @whiskeysockets/baileys
 </p>
 
+<p align="center">
+  <a href="https://rahul-ai-pair.onrender.com/">🔗 Session Pair Portal</a>
+</p>
+
 ---
 
 ## ✨ Highlights
 
 * **Unlimited Multi-Session Connect:** `rahulaiconnect=<SESSION_ID>` or `.connect <SESSION_ID>` links new sessions into isolated folders (`rahul-ai-sessions/<hash>`) **without** wiping or stopping the primary owner session.
-* **Interactive Button / Card Helper:** Inline `button.js`-style builder for `.menu`, `.menu2`, `.settings`, `.ping`, `.pair`, and `.connect`.
+* **Interactive Button / Card Helper:** Inline `button.js`-style builder with ON/OFF toggle buttons in `.settings` and quick-action buttons on `.menu`, `.menu2`, `.ping`, and `.pair`.
 * **Status & Media Automation:** Auto status view, status reply downloader (`send` / `sent` / `give` → video/image + MP3), chat-only `AutoDL`, `AutoReact`, and `AutoBGM`.
 * **One-Time Startup Lock:** SHA-256 lock prevents duplicate `RAHUL AI IS ONLINE` messages on reconnects.
+
+---
+
+## 🔐 Session Pairing
+
+Generate your `SESSION_ID` from the official portal:
+
+* **Pair Website:** [https://rahul-ai-pair.onrender.com/](https://rahul-ai-pair.onrender.com/)
+* **API Endpoint:** `https://rahul-ai-pair.onrender.com/pair`
 
 ---
 
@@ -24,7 +37,7 @@
 | Command | Description |
 | :--- | :--- |
 | `.menu` / `.menu2` | Clean categorized command menu + buttons |
-| `.settings` | View current toggles & mode |
+| `.settings` | View current toggles & live ON/OFF buttons |
 | `.ping` / `.ping2` | Latency & memory diagnostics |
 | `.mode <public\|private>` | Switch access mode |
 | `.autostatusview <on\|off>` | Toggle auto status viewing |
@@ -46,6 +59,3 @@
 SESSION_ID=RAHUL-AI~your_primary_session_here
 PAIR_API_URL=[https://rahul-ai-pair.onrender.com/pair](https://rahul-ai-pair.onrender.com/pair)
 PORT=8000
-npm install
-node index.js
-
