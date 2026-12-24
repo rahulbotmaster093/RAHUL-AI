@@ -17,7 +17,6 @@ import {
     jidNormalizedUser,
     decryptPollVote,
     proto,
-    prepareWAMessageMedia,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -25,7 +24,7 @@ const CONFIG = {
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
     PREFIX: ".",
-    MENU_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
+    MENU_IMAGE: "https://i.ibb.co/YF9TXYDq/temp-1798084291587-b0ec71.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     PORT: Number(process.env.PORT || 8000),
     // Session is kept strictly in environment variables (never hardcoded in source)
@@ -661,40 +660,17 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
-// ===================== TABLE MENU (rich response) =====================
-// The table menu can only show images hosted on WhatsApp's own servers,
-// so upload the menu image there (newsletter uploads are not encrypted).
-let menuImageCache = { url: "", at: 0 };
-async function getMenuImageUrl(sock) {
-    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) return menuImageCache.url;
-    try {
-        const media = await prepareWAMessageMedia(
-            { image: { url: CONFIG.MENU_IMAGE } },
-            { upload: sock.waUploadToServer, jid: "@newsletter" },
-        );
-        const img = media?.imageMessage;
-        const url = img?.url?.startsWith("https://")
-            ? img.url
-            : img?.directPath ? `https://mmg.whatsapp.net${img.directPath}` : "";
-        if (url) menuImageCache = { url, at: Date.now() };
-        return url;
-    } catch (err) {
-        console.log("[TABLE] Image upload failed:", err?.message || err);
-        return "";
-    }
-}
-
-// Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
+// ===================== BOX MENU (image + menu in one bubble) =====================
+// A normal image message: WhatsApp shows it directly, without the "Download" security warning.
 async function sendTableMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const header = [
-        `# ${CONFIG.BOT_NAME}`,
-        `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()} · ${formatUptime(Date.now() - startTime)}_`,
+        banner(`${settings.mode} mode · ${formatUptime(Date.now() - startTime)}`),
         ``,
-        `**Owner:** ${CONFIG.OWNER_NAME}`,
-        `**User:** ${userName}`,
-        `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
-        `**Users:** ${knownUsers.size}`,
+        `👑 *Owner:* ${CONFIG.OWNER_NAME}`,
+        `👤 *User:* ${userName}`,
+        `💾 *Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `👥 *Users:* ${knownUsers.size}`,
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
@@ -704,86 +680,19 @@ async function sendTableMenu(sock, jid, userName) {
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
-
-    // never put an outside link here: WhatsApp then asks the user to "Download"
-    const url = await getMenuImageUrl(sock);
-    const image = { imagePreviewUrl: url, imageHighResUrl: url, sourceUrl: url };
-    const submessages = [
-        { messageType: 1, gridImageMetadata: { gridImageUrl: { imagePreviewUrl: url }, imageUrls: [image] } },
-        { messageType: 2, messageText: header },
-    ];
-    const primitives = [
-        {
-            media: { url, mime_type: "image/jpeg", width: 1024, height: 1024 },
-            imagine_type: "IMAGE",
-            status: { status: "READY" },
-            __typename: "GenAIImaginePrimitive",
-        },
-        { text: header, __typename: "GenAIMarkdownTextUXPrimitive" },
-    ];
-    for (const [title, list] of groups) {
-        const rows = [[title, "", ""]];
-        for (let i = 0; i < list.length; i += 3) {
-            rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
-        }
-        submessages.push({
-            messageType: 4,
-            tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) },
-        });
-        primitives.push({
-            rows: rows.map((cells, i) => ({ is_header: i === 0, cells })),
-            __typename: "GenATableUXPrimitive",
-        });
-    }
-    const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
-    submessages.push({ messageType: 2, messageText: footer });
-    primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
-
-    // upload failed: send the menu without an image
-    if (!url) {
-        submessages.shift();
-        primitives.shift();
-    }
-
-    const data = Buffer.from(JSON.stringify({
-        response_id: crypto.randomUUID(),
-        sections: primitives.map((primitive) => ({
-            view_model: { primitive, __typename: "GenAISingleLayoutViewModel" },
-        })),
-    }));
-    const content = {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        botForwardedMessage: {
-            message: {
-                richResponseMessage: {
-                    messageType: 1,
-                    submessages,
-                    unifiedResponse: { data },
-                    contextInfo: {
-                        isForwarded: true,
-                        forwardingScore: 1,
-                        forwardOrigin: 4,
-                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
-                    },
-                },
-            },
-        },
-    };
+    const caption = [
+        header,
+        ...groups.map(([title, list]) => box(title, list)),
+        `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`,
+    ].join("\n\n");
 
     try {
-        // old Baileys versions silently drop unknown fields, so check before sending
-        const message = proto.Message.fromObject(content);
-        const check = proto.Message.decode(proto.Message.encode(message).finish());
-        if (!check.botForwardedMessage?.message?.richResponseMessage?.submessages?.length) {
-            console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
-            return false;
-        }
-        await sock.relayMessage(jid, message, {});
-        return true;
+        await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption });
     } catch (err) {
-        console.log("[TABLE] Send failed:", err?.message || err);
-        return false;
+        console.log("[MENU] Image send failed:", err?.message || err);
+        await sock.sendMessage(jid, { text: caption });
     }
+    return true;
 }
 
 function buildMenu() {
