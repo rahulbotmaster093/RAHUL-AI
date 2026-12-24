@@ -272,7 +272,7 @@ function menuSections() {
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
             row("menu4", "Tap menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
-            row("alive", "Bot alive status"), row("theme", "100 menu themes"), row("menustyle", "Menu layout style"),
+            row("alive", "Bot alive status"), row("theme", "100 menu themes + default"), row("menustyle", "Menu layout style"),
         ] },
         { title: "SETTINGS", rows: [
             row("settings", "Settings panel (ON/OFF toggles)"),
@@ -1003,7 +1003,7 @@ function buildMenu2() {
             ["menu / menu2 / menu3 / menu4", "Command menus"],
             ["allcmd", "All commands list"],
             ["alive", "Alive status + image"],
-            ["theme <1-100|random|list>", "Switch 100 themes"],
+            ["theme <default|1-100|random|list>", "Switch 100 themes or default"],
             ["menustyle <big|small|image|text|compact|card>", "Menu layout"],
             ["settings", "Live ON/OFF toggles panel"],
             ["setprefix <p>", "Change command prefix"],
@@ -1582,7 +1582,15 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (arg === "list") {
                         const page = Math.max(1, Math.min(10, Number(args[1]) || 1));
                         const slice = THEMES.slice((page - 1) * 10, page * 10);
-                        await reply(`🎨 *${CONFIG.BOT_NAME} THEMES (Page ${page}/10)*\n\n` + slice.map((t) => `${t.id}. ${t.icon} ${t.name} [${t.layout}]`).join("\n") + `\n\nUse: ${CONFIG.PREFIX}theme <1-100> or ${CONFIG.PREFIX}theme random`);
+                        await reply(`🎨 *${CONFIG.BOT_NAME} THEMES (Page ${page}/10)*\n\n` + slice.map((t) => `${t.id}. ${t.icon} ${t.name} [${t.layout}]`).join("\n") + `\n\nUse: ${CONFIG.PREFIX}theme default | <1-100> | random`);
+                        break;
+                    }
+                    if (arg === "default" || arg === "reset" || arg === "0") {
+                        settings.themeId = 1;
+                        settings.menuStyle = "default";
+                        saveSettings(settings);
+                        const defTheme = getActiveTheme();
+                        await reply(`✅ Theme reset to *default* (*#${defTheme.id} ${defTheme.name}* ${defTheme.icon}, style: *default*)`);
                         break;
                     }
                     let chosen = null;
@@ -1593,7 +1601,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     }
                     if (!chosen) {
                         const cur = getActiveTheme();
-                        await reply(`🎨 Current Theme: *#${cur.id} ${cur.name}* ${cur.icon}\nUse: ${CONFIG.PREFIX}theme <1-100> | random | list <1-10>`);
+                        await reply(`🎨 Current Theme: *#${cur.id} ${cur.name}* ${cur.icon}\nUse: ${CONFIG.PREFIX}theme default | <1-100> | random | list <1-10>`);
                         break;
                     }
                     settings.themeId = chosen.id;
