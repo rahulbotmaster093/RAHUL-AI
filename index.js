@@ -45,6 +45,8 @@ const DEFAULT_SETTINGS = {
     autodl: true,
     autoreact: true,
     autobgm: false,
+    noprefix: true,
+    prefix: ".",
     menuStyle: 1,
     menuSize: "default",
     buttons: true,
@@ -69,6 +71,9 @@ function saveSettings(nextSettings) {
 }
 
 let settings = loadSettings();
+if (settings.prefix) {
+    CONFIG.PREFIX = String(settings.prefix);
+}
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
@@ -92,6 +97,15 @@ const extraSockets = new Map(); // sessionHash -> { sock, reconnectTimer, sessio
 const numberMenus = new Map(); // menu message id -> [command ids] (.btnmode off)
 const pollButtons = new Map(); // poll message id -> { secret, options } (.btnmode on)
 
+const TOGGLES = [
+    ["autostatusview", "👀 StatusView"],
+    ["autodl", "📥 AutoDL"],
+    ["autoreact", "😍 AutoReact"],
+    ["alwaysonline", "🟢 AlwaysOnline"],
+    ["autobgm", "🎵 AutoBGM"],
+    ["noprefix", "🔓 NoPrefix"],
+];
+
 // Each menu page has its own tap buttons (WhatsApp poll: max 12 options)
 function menuButtons(page = 1) {
     const p = CONFIG.PREFIX;
@@ -107,10 +121,9 @@ function menuButtons(page = 1) {
             { id: `${p}allcmd`, text: "📜 All Commands List" },
         ],
         2: [
-            cmd("play", "🎶"), cmd("song", "🎧"), cmd("mp3", "🎼"), cmd("image", "🖼️"),
+            cmd("play", "🎶"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
+            cmd("mp3", "🎙️"), cmd("image", "🖼️"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
-            { id: `${p}menu3`, text: "🎛️ Control Commands" },
-            { id: `${p}menu4`, text: "⚡ Tool Commands" },
             { id: `${p}settings`, text: "⚙️ Settings" },
             back,
         ],
@@ -119,7 +132,8 @@ function menuButtons(page = 1) {
             cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
         ],
         4: [
-            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("status", "📸"), cmd("settings", "⚙️"),
+            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("tourl", "☁️"), cmd("setprefix", "✏️"),
+            cmd("status", "📸"), cmd("settings", "⚙️"),
             cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
         ],
     };
@@ -128,7 +142,6 @@ function menuButtons(page = 1) {
 
 async function sendPollButtons(sock, jid, options, title = "") {
     const list = options.slice(0, 12);
-    // a poll needs at least 2 options
     if (list.length < 2) list.push({ id: `${CONFIG.PREFIX}settings`, text: "⚙️ Settings" });
     const sent = await sock.sendMessage(jid, {
         poll: { name: title || `⚡ ${CONFIG.BOT_NAME} ┃ Ek option tap kara 👇`, values: list.map((o) => o.text), selectableCount: 1 },
@@ -141,7 +154,6 @@ async function sendPollButtons(sock, jid, options, title = "") {
     return sent;
 }
 
-// Returns the command id of the tapped option, or "" if it is not our poll
 function readPollTap(sock, msg) {
     const update = msg.message?.pollUpdateMessage;
     const pollId = update?.pollCreationMessageKey?.id;
@@ -155,7 +167,6 @@ function readPollTap(sock, msg) {
         ? me
         : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt]);
 
-    // WhatsApp may use phone-number or LID ids, so try each pair
     for (const pollCreatorJid of creators) {
         for (const voterJid of voters) {
             try {
@@ -177,14 +188,6 @@ function readPollTap(sock, msg) {
     return "";
 }
 
-const TOGGLES = [
-    ["autostatusview", "👀 StatusView"],
-    ["autodl", "📥 AutoDL"],
-    ["autoreact", "😍 AutoReact"],
-    ["alwaysonline", "🟢 AlwaysOnline"],
-    ["autobgm", "🎵 AutoBGM"],
-];
-
 function menuSections() {
     const p = CONFIG.PREFIX;
     const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${p}${cmd}`, description });
@@ -195,6 +198,8 @@ function menuSections() {
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
+            row("setprefix", "Change prefix"),
+            row("noprefix", "Toggle prefixless mode"),
             ...TOGGLES.map(([key, label]) => ({
                 id: `toggle_${key}`,
                 title: `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`,
@@ -203,9 +208,10 @@ function menuSections() {
             row("mode public", "Sarvansathi"), row("mode private", "Fakt owner"),
             row("btnmode off", "Buttons band, number menu"),
         ] },
-        { title: "MEDIA", rows: [
-            row("play", "Song search"), row("song", "Song search"), row("mp3", "Video to MP3"),
-            row("image", "AI image"), row("pair", "Pairing code"),
+        { title: "MEDIA & TOOLS", rows: [
+            row("play", "Play song"), row("song", "Song search"), row("music", "Music API"),
+            row("video", "Video API"), row("mp3", "Video to MP3"), row("image", "AI image"),
+            row("tourl", "Upload media to URL"), row("pair", "Pairing code"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
@@ -229,7 +235,6 @@ const buttonJs = {
         ];
     },
     async send(sock, jid, quoted, { text = "", imageUrl = "", footer = "", buttons = [], list = false, title = "", page = 1 }) {
-        // Buttons ON: one single message (poll), the menu text is its heading
         const heading = title || text;
         if (settings.buttons && (list || buttons.length) && heading.length <= 255) {
             try {
@@ -274,7 +279,7 @@ function getStartupKey(ownerJid) {
 function claimStartupMessageSlot(ownerJid) {
     if (!ownerJid || startupSentGlobal) return false;
     const key = getStartupKey(ownerJid);
-    startupSentGlobal = true; // atomic in-memory claim per process boot
+    startupSentGlobal = true;
 
     try {
         ensureDir(path.dirname(CONFIG.STARTUP_LOCK_FILE));
@@ -406,6 +411,50 @@ function extractText(msg) {
         m.videoMessage?.caption ||
         ""
     ).trim();
+}
+
+function unwrapQuotedMessage(msg) {
+    const ctx = msg?.message?.extendedTextMessage?.contextInfo;
+    let q = ctx?.quotedMessage || null;
+    if (!q) return null;
+    for (let i = 0; i < 4; i++) {
+        const inner =
+            q.ephemeralMessage?.message ||
+            q.viewOnceMessage?.message ||
+            q.viewOnceMessageV2?.message ||
+            q.documentWithCaptionMessage?.message;
+        if (!inner) break;
+        q = inner;
+    }
+    return q;
+}
+
+async function downloadQuotedOrCurrentBuffer(msg) {
+    const q = unwrapQuotedMessage(msg);
+    const target = q || msg?.message;
+    if (!target) return null;
+
+    const candidates = [
+        ["imageMessage", "image"],
+        ["videoMessage", "video"],
+        ["audioMessage", "audio"],
+        ["documentMessage", "document"],
+        ["stickerMessage", "sticker"],
+    ];
+
+    for (const [key, mediaType] of candidates) {
+        const node = target[key];
+        if (node) {
+            const stream = await downloadContentFromMessage(node, mediaType);
+            const chunks = [];
+            for await (const chunk of stream) chunks.push(chunk);
+            return {
+                buffer: Buffer.concat(chunks),
+                mimetype: node.mimetype || `application/octet-stream`,
+            };
+        }
+    }
+    return null;
 }
 
 function formatUptime(ms) {
@@ -662,7 +711,6 @@ function cmds(list) {
 }
 
 // ===================== BOX MENU (backup if the table menu cannot be sent) =====================
-// A normal image message: WhatsApp shows it directly, without the "Download" security warning.
 async function sendBoxMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const header = [
@@ -675,16 +723,16 @@ async function sendBoxMenu(sock, jid, userName) {
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
-        ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SETTINGS", ["settings", "setprefix", "noprefix", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA", ["play", "song", "mp3", "image"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
     const caption = [
         header,
         ...groups.map(([title, list]) => box(title, list)),
-        `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`,
+        `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`,
     ].join("\n\n");
 
     try {
@@ -696,17 +744,18 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (rich response) =====================
-// The table menu can only show images hosted on WhatsApp's own servers,
-// so upload the menu image there (newsletter uploads are not encrypted).
-let menuImageCache = { url: "", at: 0 };
+// ===================== TABLE MENU (rich response with image box fix) =====================
+let menuImageCache = { url: "", thumbBase64: "", at: 0 };
 
-// Baileys' own newsletter upload can land on a path WhatsApp will not display,
-// so upload to the newsletter media path directly.
-async function uploadNewsletterImage(sock) {
+async function fetchMenuImageBytes() {
     const res = await fetch(CONFIG.MENU_IMAGE);
     if (!res.ok) throw new Error(`image link HTTP ${res.status}`);
     const body = Buffer.from(await res.arrayBuffer());
+    if (!body.length) throw new Error("empty image buffer");
+    return body;
+}
+
+async function uploadNewsletterImage(sock, body) {
     const token = crypto.createHash("sha256").update(body).digest("base64url");
     const conn = await sock.refreshMediaConn(false);
     for (const { hostname } of conn.hosts) {
@@ -716,42 +765,57 @@ async function uploadNewsletterImage(sock) {
         );
         const json = await up.json().catch(() => ({}));
         if (json.direct_path) return `https://mmg.whatsapp.net${json.direct_path}`;
-        if (json.url) return json.url;
+        if (json.url && json.url.startsWith("https://")) return json.url;
         console.log("[TABLE] Upload refused by", hostname, up.status);
     }
     return "";
 }
 
-async function getMenuImageUrl(sock) {
-    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) return menuImageCache.url;
-    try {
-        const direct = await uploadNewsletterImage(sock);
-        if (direct) {
-            console.log("[TABLE] Image path:", new URL(direct).pathname.slice(0, 4));
-            menuImageCache = { url: direct, at: Date.now() };
-            return direct;
-        }
-    } catch (err) {
-        console.log("[TABLE] Direct upload failed:", err?.message || err);
+async function getMenuImageData(sock) {
+    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) {
+        return menuImageCache;
     }
+    let body = null;
+    try {
+        body = await fetchMenuImageBytes();
+    } catch (err) {
+        console.log("[TABLE] Image fetch failed:", err?.message || err);
+    }
+    const thumbBase64 = body ? body.toString("base64") : "";
+
+    if (body) {
+        try {
+            const direct = await uploadNewsletterImage(sock, body);
+            if (direct) {
+                menuImageCache = { url: direct, thumbBase64, at: Date.now() };
+                return menuImageCache;
+            }
+        } catch (err) {
+            console.log("[TABLE] Direct upload failed:", err?.message || err);
+        }
+    }
+
     try {
         const media = await prepareWAMessageMedia(
-            { image: { url: CONFIG.MENU_IMAGE } },
+            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
             { upload: sock.waUploadToServer, jid: "@newsletter" },
         );
         const img = media?.imageMessage;
         const url = img?.url?.startsWith("https://")
             ? img.url
             : img?.directPath ? `https://mmg.whatsapp.net${img.directPath}` : "";
-        if (url) menuImageCache = { url, at: Date.now() };
-        return url;
+        const jpegThumb = img?.jpegThumbnail ? Buffer.from(img.jpegThumbnail).toString("base64") : thumbBase64;
+        if (url) {
+            menuImageCache = { url, thumbBase64: jpegThumb, at: Date.now() };
+            return menuImageCache;
+        }
     } catch (err) {
         console.log("[TABLE] Image upload failed:", err?.message || err);
-        return "";
     }
+
+    return { url: CONFIG.MENU_IMAGE, thumbBase64, at: Date.now() };
 }
 
-// Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
 async function sendTableMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const header = [
@@ -765,23 +829,39 @@ async function sendTableMenu(sock, jid, userName) {
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
-        ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SETTINGS", ["settings", "setprefix", "noprefix", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA", ["play", "song", "mp3", "image"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    // never put an outside link here: WhatsApp then asks the user to "Download"
-    const url = await getMenuImageUrl(sock);
-    const image = { imagePreviewUrl: url, imageHighResUrl: url, sourceUrl: url };
+    const { url, thumbBase64 } = await getMenuImageData(sock);
+    const image = {
+        imagePreviewUrl: url,
+        imageHighResUrl: url,
+        sourceUrl: url,
+        ...(thumbBase64 ? { jpegThumbnail: thumbBase64 } : {}),
+    };
     const submessages = [
-        { messageType: 1, gridImageMetadata: { gridImageUrl: { imagePreviewUrl: url }, imageUrls: [image] } },
+        {
+            messageType: 1,
+            gridImageMetadata: {
+                gridImageUrl: { imagePreviewUrl: url, ...(thumbBase64 ? { jpegThumbnail: thumbBase64 } : {}) },
+                imageUrls: [image],
+            },
+        },
         { messageType: 2, messageText: header },
     ];
     const primitives = [
         {
-            media: { url, mime_type: "image/jpeg", width: 1024, height: 1024 },
+            media: {
+                url,
+                mime_type: "image/jpeg",
+                width: 1024,
+                height: 1024,
+                ...(thumbBase64 ? { thumbnail_base64: thumbBase64 } : {}),
+            },
             imagine_type: "IMAGE",
             status: { status: "READY" },
             __typename: "GenAIImaginePrimitive",
@@ -802,11 +882,10 @@ async function sendTableMenu(sock, jid, userName) {
             __typename: "GenATableUXPrimitive",
         });
     }
-    const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
+    const footer = `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`;
     submessages.push({ messageType: 2, messageText: footer });
     primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
 
-    // upload failed: send the menu without an image
     if (!url) {
         submessages.shift();
         primitives.shift();
@@ -838,7 +917,6 @@ async function sendTableMenu(sock, jid, userName) {
     };
 
     try {
-        // old Baileys versions silently drop unknown fields, so check before sending
         const message = proto.Message.fromObject(content);
         const check = proto.Message.decode(proto.Message.encode(message).finish());
         if (!check.botForwardedMessage?.message?.richResponseMessage?.submessages?.length) {
@@ -846,15 +924,13 @@ async function sendTableMenu(sock, jid, userName) {
             return sendBoxMenu(sock, jid, userName);
         }
         const id = await sock.relayMessage(jid, message, {});
-        // An immediate edit with the same content makes WhatsApp draw the image
-        // without the "Download" security warning.
         try {
             const edit = proto.Message.fromObject({
                 botForwardedMessage: {
                     message: {
                         protocolMessage: {
                             key: { remoteJid: jid, fromMe: true, id },
-                            type: 14, // MESSAGE_EDIT
+                            type: 14,
                             editedMessage: content,
                             timestampMs: Date.now(),
                         },
@@ -879,11 +955,12 @@ function buildMenu() {
             `👑 Owner : ${CONFIG.OWNER_NAME}`,
             `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
             `📶 Mode : ${settings.mode.toUpperCase()}`,
+            `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "mode", "ping", "ping2"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "setprefix", "noprefix", "mode", "ping", "ping2"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA", cmds(["play", "song", "mp3", "image", "pair"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "mp3", "image", "tourl", "pair"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -897,6 +974,8 @@ function buildMenu2() {
         guide("GENERAL", [
             ["menu / menu2 / menu3 / menu4", "Command menus"],
             ["settings", "Live ON/OFF buttons"],
+            ["setprefix <p>", "Change command prefix"],
+            ["noprefix on|off", "Run without prefix"],
             ["ping / ping2", "Latency & RAM"],
             ["mode public|private", "Access mode"],
             ["btnmode on|off", "Buttons or numbers"],
@@ -908,8 +987,10 @@ function buildMenu2() {
             ["autoreact on|off", "Auto reactions"],
             ["autobgm on|off", "Auto BGM"],
         ]),
-        guide("MEDIA & CONNECT", [
-            ["play / song <q>", "Search music"],
+        guide("MEDIA, TOOLS & CONNECT", [
+            ["play / song / music <q>", "Audio/song search & download"],
+            ["video <q>", "Video search & download"],
+            ["tourl", "Reply media -> sam-cdn URL"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
             ["pair <num>", "Pairing code"],
@@ -929,13 +1010,13 @@ function buildMenu3(userName) {
             `👥 Users : ${knownUsers.size}`,
         ]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
-        box("SETTINGS", ["settings • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
+        box("SETTINGS", ["settings • setprefix • noprefix • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
         box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH", ["play • song • image"]),
+        box("SEARCH & TOOLS", ["play • song • music • video • image • tourl"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
-        `_Prefix: ${CONFIG.PREFIX} · send/sent/give la prefix nako._`,
+        `_Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"}) · send/sent/give la prefix nako._`,
     ].join("\n\n");
 }
 
@@ -950,7 +1031,6 @@ function buildMenu4() {
     ].join("\n\n");
 }
 
-// Short headings for the button menus (max 255 characters)
 function menuTitle(page) {
     const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
     return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
@@ -970,6 +1050,7 @@ function buildSettingsText() {
         banner("Live Settings"),
         box("STATUS", [
             `📶 Mode : *${settings.mode.toUpperCase()}*`,
+            `🔤 Prefix : *${CONFIG.PREFIX}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
         ]),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
@@ -977,7 +1058,7 @@ function buildSettingsText() {
     ].join("\n\n");
 }
 
-// ===================== AUTODL HELPER =====================
+// ===================== AUTODL & MEDIA API HELPERS =====================
 function extractFirstUrl(text = "") {
     const m = text.match(/https?:\/\/[^\s]+/i);
     return m ? m[0].replace(/[)>\].,]+$/, "") : null;
@@ -1015,6 +1096,88 @@ async function fetchMediaFromUrl(url) {
     return null;
 }
 
+function extractMediaCandidate(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    const data = payload.data || payload.result || payload;
+    const title = data.title || payload.title || "";
+    const mediaUrl =
+        data.url ||
+        data.downloadUrl ||
+        data.download_url ||
+        data.audio ||
+        data.audioUrl ||
+        data.audio_url ||
+        data.video ||
+        data.videoUrl ||
+        data.video_url ||
+        data.stream ||
+        payload.url ||
+        "";
+    const thumbnail = data.thumbnail || data.thumb || data.image || payload.thumbnail || "";
+    return { title, mediaUrl, thumbnail, raw: data };
+}
+
+async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
+    const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+    const encoded = encodeURIComponent(query);
+
+    const endpointsByKind = {
+        play: [
+            `https://api.sayan-nexuswork.workers.dev/play?query=${encoded}`,
+            `https://api.sayan-nexuswork.workers.dev/music?query=${encoded}`,
+        ],
+        music: [
+            `https://api.sayan-nexuswork.workers.dev/music?query=${encoded}`,
+            `https://api.sayan-nexuswork.workers.dev/play?query=${encoded}`,
+        ],
+        video: [
+            `https://api.sayan-nexuswork.workers.dev/video?query=${encoded}`,
+        ],
+    };
+
+    const urls = endpointsByKind[kind] || endpointsByKind.play;
+    let candidate = null;
+
+    for (const apiUrl of urls) {
+        try {
+            const res = await fetch(apiUrl);
+            if (!res.ok) continue;
+            const json = await res.json().catch(() => null);
+            const parsed = extractMediaCandidate(json);
+            if (parsed?.mediaUrl) {
+                candidate = parsed;
+                break;
+            }
+        } catch {}
+    }
+
+    if (!candidate?.mediaUrl) {
+        return reply(`❌ *${kind.toUpperCase()}* API could not fetch: *${query}*`);
+    }
+
+    const label = candidate.title || query;
+    if (kind === "video") {
+        try {
+            await sock.sendMessage(remoteJid, {
+                video: { url: candidate.mediaUrl },
+                caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
+            }, { quoted: msg });
+            return;
+        } catch {}
+    } else {
+        try {
+            await sock.sendMessage(remoteJid, {
+                audio: { url: candidate.mediaUrl },
+                mimetype: "audio/mpeg",
+                ptt: false,
+            }, { quoted: msg });
+            return;
+        } catch {}
+    }
+
+    await reply(`🎧 *${label}*\n🔗 ${candidate.mediaUrl}`);
+}
+
 // ===================== RECONNECT & KEEPALIVE =====================
 function scheduleReconnect(reasonCode) {
     if (reconnectTimer || shuttingDown) return;
@@ -1043,6 +1206,15 @@ function startKeepAlive() {
         }
     }, 45000);
 }
+
+const KNOWN_COMMANDS = new Set([
+    "connect", "menu", "menu2", "menu3", "menu4", "btnmode", "status",
+    "mp3", "settings", "allcmd", "ping", "ping2", "mode",
+    "setprefix", "noprefix",
+    "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
+    "play", "song", "music", "video", "image", "pair",
+    "tourl", "upload", "geturl", "uguu",
+]);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
 function attachMessageHandlers(sock, { isExtra = false } = {}) {
@@ -1094,6 +1266,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 toggle_autoreact: "autoreact",
                 toggle_alwaysonline: "alwaysonline",
                 toggle_autobgm: "autobgm",
+                toggle_noprefix: "noprefix",
             };
             if (toggleMap[rawBody]) {
                 if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
@@ -1212,19 +1385,19 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
             }
 
-            // 6) Prefix Commands
-            if (!body.startsWith(CONFIG.PREFIX)) continue;
+            // 6) Prefix + Optional No-Prefix Commands
+            const hasPrefix = body.startsWith(CONFIG.PREFIX);
+            const candidateText = hasPrefix ? body.slice(CONFIG.PREFIX.length).trim() : body.trim();
+            const [cmdRaw, ...args] = candidateText.split(/\s+/);
+            let cmd = (cmdRaw || "").toLowerCase();
+            if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
+            if (!hasPrefix && (!settings.noprefix || !KNOWN_COMMANDS.has(cmd))) continue;
 
             const botJid = normalizeJid(sock.user?.id || "");
             const isOwner = msg.key.fromMe || senderJid === botJid || isExtra;
             if (settings.mode === "private" && !isOwner) return;
 
-            const withoutPrefix = body.slice(CONFIG.PREFIX.length).trim();
-            const [cmdRaw, ...args] = withoutPrefix.split(/\s+/);
-            let cmd = (cmdRaw || "").toLowerCase();
-            if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
             const query = args.join(" ").trim();
-
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             switch (cmd) {
@@ -1233,6 +1406,69 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
                     }
                     await connectWithSessionId(sock, remoteJid, msg, query);
+                    break;
+                }
+
+                case "setprefix": {
+                    const nextPrefix = (args[0] || "").trim();
+                    if (!nextPrefix || nextPrefix.length > 5) {
+                        return reply(`Usage: ${CONFIG.PREFIX}setprefix <new_prefix> (e.g. .setprefix ! or .setprefix /)`);
+                    }
+                    CONFIG.PREFIX = nextPrefix;
+                    settings.prefix = nextPrefix;
+                    saveSettings(settings);
+                    await reply(`✅ Prefix updated to *${nextPrefix}*`);
+                    break;
+                }
+
+                case "noprefix": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(stateArg)) {
+                        return reply(`Usage: ${CONFIG.PREFIX}noprefix on | off`);
+                    }
+                    settings.noprefix = stateArg === "on";
+                    saveSettings(settings);
+                    await reply(`✅ No-prefix mode is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+
+                case "tourl":
+                case "upload":
+                case "geturl":
+                case "uguu": {
+                    try {
+                        const media = await downloadQuotedOrCurrentBuffer(msg);
+                        if (!media?.buffer) {
+                            await reply(`┏━━━━━━━━━━━━━━━━━━━━┓\n┃ ᴇʀʀᴏʀ\n┃\n┃ ᴘʟᴇᴀꜱᴇ ʀᴇᴘʟʏ ᴛᴏ ᴀɴ\n┃ ɪᴍᴀɢᴇ, ᴠɪᴅᴇᴏ, ᴏʀ ᴀᴜᴅɪᴏ\n┃\n┃ ᴇxᴀᴍᴘʟᴇ: ${CONFIG.PREFIX}tourl\n┗━━━━━━━━━━━━━━━━━━━━┛`);
+                            break;
+                        }
+
+                        await reply(`┏━━━━━━━━━━━━━━━━━━━━┓\n┃ ᴜᴘʟᴏᴀᴅɪɴɢ...\n┃\n┃ ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ ᴀ ᴍᴏᴍᴇɴᴛ\n┗━━━━━━━━━━━━━━━━━━━━┛`);
+
+                        const res = await fetch("https://sam-cdn.zone.id/upload", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/octet-stream" },
+                            body: media.buffer,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok || !data?.success) {
+                            throw new Error(data?.error || data?.message || `Upload failed (${res.status})`);
+                        }
+
+                        const uploadUrl = typeof data.upload === "string" ? data.upload : data.upload?.url;
+                        if (!uploadUrl) {
+                            throw new Error("Upload succeeded but no URL was returned");
+                        }
+
+                        const fileSizeKB = (media.buffer.length / 1024).toFixed(2);
+                        const fileSizeMB = (media.buffer.length / (1024 * 1024)).toFixed(2);
+                        const typeLabel = String(media.mimetype || "FILE").split("/")[0].toUpperCase();
+
+                        await reply(`┏━━━━━━━━━━━━━━━━━━━━┓\n┃ ᴜᴘʟᴏᴀᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟ\n┃\n┃ ᴛʏᴘᴇ: ${typeLabel}\n┃ ꜱɪᴢᴇ: ${fileSizeKB} ᴋʙ (${fileSizeMB} ᴍʙ)\n┃ ᴜʀʟ: ${uploadUrl}\n┃\n┃ ᴜᴘʟᴏᴀᴅᴇᴅ\n┗━━━━━━━━━━━━━━━━━━━━┛`);
+                    } catch (err) {
+                        console.error("Tourl Error:", err);
+                        await reply(`┏━━━━━━━━━━━━━━━━━━━━┓\n┃ ᴜᴘʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ\n┃\n┃ ᴇʀʀᴏʀ: ${err?.message || "error"}\n┃\n┃ ᴘʟᴇᴀꜱᴇ ᴛʀʏ ᴀɢᴀɪɴ\n┗━━━━━━━━━━━━━━━━━━━━┛`);
+                    }
                     break;
                 }
 
@@ -1359,7 +1595,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `• RAM: ${mem} MB\n` +
                         `• Mode: ${settings.mode.toUpperCase()}\n` +
                         `• Extra Sessions: ${extraSockets.size}\n` +
-                        `• Prefix: ${CONFIG.PREFIX}`
+                        `• Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`
                     );
                     break;
                 }
@@ -1399,20 +1635,21 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "song": {
                     if (!query) return reply(`Usage: ${CONFIG.PREFIX}${cmd} <song name>`);
                     await reply(`🎶 Searching *${query}* on ${CONFIG.BOT_NAME}...`);
-                    try {
-                        const searchUrl = `https://yt-search-api.vercel.app/api?q=${encodeURIComponent(query)}`;
-                        const r = await fetch(searchUrl);
-                        const j = await r.json().catch(() => ({}));
-                        const top = j?.results?.[0] || j?.data?.[0];
-                        if (!top?.url) {
-                            return reply(`🔎 Found query: *${query}* (Configure audio API for direct MP3 stream).`);
-                        }
-                        await sock.sendMessage(remoteJid, {
-                            text: `🎧 *${top.title || query}*\n🔗 ${top.url}`,
-                        }, { quoted: msg });
-                    } catch {
-                        await reply(`❌ Could not fetch *${query}* right now.`);
-                    }
+                    await handleNexusMedia(sock, remoteJid, msg, cmd === "song" ? "music" : "play", query);
+                    break;
+                }
+
+                case "music": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}music <song name>`);
+                    await reply(`🎼 Fetching music for *${query}*...`);
+                    await handleNexusMedia(sock, remoteJid, msg, "music", query);
+                    break;
+                }
+
+                case "video": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}video <query>`);
+                    await reply(`🎬 Fetching video for *${query}*...`);
+                    await handleNexusMedia(sock, remoteJid, msg, "video", query);
                     break;
                 }
 
