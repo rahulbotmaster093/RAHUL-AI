@@ -25,7 +25,7 @@ const CONFIG = {
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
     PREFIX: ".",
-    MENU_IMAGE: "https://i.ibb.co/YF9TXYDq/temp-1798084291587-b0ec71.jpg",
+    MENU_IMAGE: "https://sam-cdn.zone.id/files/j7KE5HUoD6.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     PORT: Number(process.env.PORT || 8000),
     // Session is kept strictly in environment variables (never hardcoded in source)
@@ -787,7 +787,6 @@ async function getMenuImageData(sock) {
         console.log("[TABLE] Image fetch failed:", err?.message || err);
     }
 
-    // Standard encrypted WhatsApp media upload (outer preview card uses this)
     let preparedImg = null;
     try {
         const prepared = await prepareWAMessageMedia(
@@ -844,16 +843,11 @@ async function sendTableMenu(sock, jid, userName) {
     ];
 
     const { url, media } = await getMenuImageData(sock);
-    const outerUrl = media?.url || url;
+    const outerUrl = CONFIG.MENU_IMAGE || media?.url || url;
     const image = {
         imagePreviewUrl: outerUrl,
         imageHighResUrl: url,
-        sourceUrl: url,
-        ...(media?.mediaKey ? { mediaKey: media.mediaKey } : {}),
-        ...(media?.directPath ? { directPath: media.directPath } : {}),
-        ...(media?.fileSha256 ? { fileSha256: media.fileSha256 } : {}),
-        ...(media?.fileEncSha256 ? { fileEncSha256: media.fileEncSha256 } : {}),
-        ...(media?.mimetype ? { mimetype: media.mimetype } : {}),
+        sourceUrl: CONFIG.MENU_IMAGE,
     };
     const submessages = [
         {
