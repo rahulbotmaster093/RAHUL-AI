@@ -759,58 +759,47 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (rich response with uploaded media) =====================
-let menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
+// ===================== TABLE MENU (clean rich response + working imageMessage) =====================
+let menuImageCache = { srcUrl: "", buffer: null, at: 0 };
 
-async function fetchMenuImageBytes() {
+async function fetchMenuImageBuffer() {
+    if (
+        menuImageCache.srcUrl === CONFIG.MENU_IMAGE &&
+        menuImageCache.buffer?.length &&
+        Date.now() - menuImageCache.at < 60 * 60 * 1000
+    ) {
+        return menuImageCache.buffer;
+    }
     const res = await fetch(CONFIG.MENU_IMAGE);
     if (!res.ok) throw new Error(`image link HTTP ${res.status}`);
     const body = Buffer.from(await res.arrayBuffer());
     if (!body.length) throw new Error("empty image buffer");
+    menuImageCache = { srcUrl: CONFIG.MENU_IMAGE, buffer: body, at: Date.now() };
     return body;
 }
 
-async function getMenuImageData(sock) {
-    if (
-        menuImageCache.srcUrl === CONFIG.MENU_IMAGE &&
-        menuImageCache.url &&
-        Date.now() - menuImageCache.at < 60 * 60 * 1000
-    ) {
-        return menuImageCache;
-    }
+async function sendMenuImageCard(sock, jid, userName) {
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const caption = [
+        banner(`${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}`),
+        `👑 *Owner:* ${CONFIG.OWNER_NAME}`,
+        ...(CONFIG.OWNER_NUMBER ? [`📱 *Owner No:* ${CONFIG.OWNER_NUMBER}`] : []),
+        `👤 *User:* ${userName}`,
+        `💾 *Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `👥 *Users:* ${knownUsers.size}`,
+    ].join("\n");
 
-    let body = null;
     try {
-        body = await fetchMenuImageBytes();
+        const imgBuf = await fetchMenuImageBuffer();
+        await sock.sendMessage(jid, { image: imgBuf, caption });
     } catch (err) {
-        console.log("[TABLE] Image fetch failed:", err?.message || err);
+        console.log("[MENU-IMG] Buffer send failed, trying URL:", err?.message || err);
+        try {
+            await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption });
+        } catch (err2) {
+            console.log("[MENU-IMG] URL send failed:", err2?.message || err2);
+        }
     }
-
-    let preparedImg = null;
-    try {
-        const prepared = await prepareWAMessageMedia(
-            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
-            { upload: sock.waUploadToServer },
-        );
-        preparedImg = prepared?.imageMessage || null;
-    } catch (err) {
-        console.log("[TABLE] Standard media prepare failed:", err?.message || err);
-    }
-
-    const directPath = preparedImg?.directPath || "";
-    const url =
-        preparedImg?.url ||
-        (directPath ? `https://mmg.whatsapp.net${directPath}` : "") ||
-        CONFIG.MENU_IMAGE;
-
-    menuImageCache = {
-        srcUrl: CONFIG.MENU_IMAGE,
-        url,
-        directPath,
-        media: preparedImg,
-        at: Date.now(),
-    };
-    return menuImageCache;
 }
 
 async function sendTableMenu(sock, jid, userName) {
@@ -820,6 +809,7 @@ async function sendTableMenu(sock, jid, userName) {
         `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
         ``,
         `**Owner:** ${CONFIG.OWNER_NAME}`,
+        ...(CONFIG.OWNER_NUMBER ? [`**Owner No:** ${CONFIG.OWNER_NUMBER}`] : []),
         `**User:** ${userName}`,
         `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
         `**Users:** ${knownUsers.size}`,
@@ -833,47 +823,10 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const { url, directPath, media } = await getMenuImageData(sock);
-    const hasUploadedMedia = Boolean(media?.mediaKey && (url || directPath));
-    if (!hasUploadedMedia) {
-        return sendBoxMenu(sock, jid, userName);
-    }
+    await sendMenuImageCard(sock, jid, userName);
 
-    const highResUrl = url || `https://mmg.whatsapp.net${directPath}`;
-    const previewUrl = highResUrl;
-    const image = {
-        imagePreviewUrl: previewUrl,
-        imageHighResUrl: highResUrl,
-        sourceUrl: CONFIG.MENU_IMAGE,
-    };
-    const submessages = [
-        {
-            messageType: 1,
-            gridImageMetadata: {
-                gridImageUrl: { imagePreviewUrl: previewUrl },
-                imageUrls: [image],
-            },
-        },
-        { messageType: 2, messageText: header },
-    ];
-    const primitives = [
-        {
-            media: {
-                url: highResUrl,
-                mime_type: media?.mimetype || "image/jpeg",
-                width: media?.width || 1024,
-                height: media?.height || 1024,
-                ...(directPath ? { direct_path: directPath } : {}),
-                media_key: Buffer.from(media.mediaKey).toString("base64"),
-                ...(media?.fileSha256 ? { file_sha256: Buffer.from(media.fileSha256).toString("base64") } : {}),
-                ...(media?.fileEncSha256 ? { file_enc_sha256: Buffer.from(media.fileEncSha256).toString("base64") } : {}),
-            },
-            imagine_type: "IMAGE",
-            status: { status: "READY" },
-            __typename: "GenAIImaginePrimitive",
-        },
-        { text: header, __typename: "GenAIMarkdownTextUXPrimitive" },
-    ];
+    const submessages = [{ messageType: 2, messageText: header }];
+    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
     for (const [title, list] of groups) {
         const rows = [[title, "", ""]];
         for (let i = 0; i < list.length; i += 3) {
@@ -1486,7 +1439,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         settings.menuImage = directUrl;
                         saveSettings(settings);
                         syncConfigFromSettings();
-                        menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
+                        menuImageCache = { srcUrl: "", buffer: null, at: 0 };
                         await reply(`✅ Menu image updated to:\n${directUrl}`);
                         break;
                     }
@@ -1508,7 +1461,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         settings.menuImage = uploadUrl;
                         saveSettings(settings);
                         syncConfigFromSettings();
-                        menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
+                        menuImageCache = { srcUrl: "", buffer: null, at: 0 };
                         await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
                     } catch (err) {
                         await reply(`❌ setimg failed: ${err?.message || "error"}`);
