@@ -35,6 +35,9 @@ const CONFIG = {
     GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || "").trim(),
     GEMINI_MODEL: String(process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
     YTS2_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
+    FB_API_URL: "https://api.sayan-nexuswork.workers.dev/facebook?url=",
+    INSTA_API_URL: "https://api.sayan-nexuswork.workers.dev/insta?url=",
+    VIDEO_API_URL: "https://api.sayan-nexuswork.workers.dev/video?query=",
     PORT: Number(process.env.PORT || 8000),
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
@@ -190,7 +193,7 @@ function menuButtons(page = 1) {
             { id: `${p}allcmd`, text: "📜 All Commands List" },
         ],
         2: [
-            cmd("play", "🎶"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
+            cmd("play", "🎶"), cmd("ytplay", "▶️"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
             cmd("yts2", "🔎"), cmd("ytmp3", "🎙️"), cmd("ytmp4", "🎞️"), cmd("insta", "📸"), cmd("fb", "📘"),
             cmd("mp3", "🎚️"), cmd("image", "🖼️"), cmd("logo", "✨"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
@@ -276,9 +279,9 @@ function menuSections() {
             row("btnmode off", "Buttons band, number menu"),
         ] },
         { title: "MEDIA & NEW TOOLS", rows: [
-            row("play", "Play song"), row("song", "Song search"), row("music", "Music API"),
+            row("play", "Play song"), row("ytplay", "YT play"), row("song", "Song search"), row("music", "Music API"),
             row("video", "Video API"), row("yts2", "YouTube search API"), row("ytmp3", "YouTube to MP3"),
-            row("ytmp4", "YouTube to MP4"), row("insta", "Instagram DL"), row("fb", "Facebook DL"),
+            row("ytmp4", "YouTube to MP4"), row("ymp4", "YT MP4 alias"), row("insta", "Instagram DL"), row("fb", "Facebook DL"),
             row("mp3", "Video to MP3"), row("image", "AI image"), row("logo", "AI logo maker"),
             row("tourl", "Upload media to URL"), row("tts", "Text to speech"), row("calc", "Calculator"),
             row("qr", "QR generator"), row("short", "URL shortener"), row("quote", "Random quote"),
@@ -868,7 +871,7 @@ async function sendBoxMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
+        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -882,18 +885,18 @@ async function sendTableMenu(sock, jid, userName) {
     if (["text", "image", "card", "big", "small"].includes(settings.menuStyle)) return sendBoxMenu(sock, jid, userName);
     const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
-        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
-        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
-        ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
-        ["STATUS REPLY", ["send", "sent", "give"]],
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "creact", "update", "restart"]],
+        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot"]],
+        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
+        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
+        ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "automenu", "autodl"]],
+        ["STATUS REPLY", ["send", "sent", "give", "autostatusview", "alwaysonline", "autoreact"]],
     ];
     const submessages = [{ messageType: 2, messageText: header }];
     const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
     for (const [title, list] of groups) {
-        const rows = [[title, "", ""]];
-        for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
+        const rows = [[title, "CMD", "LIST"]];
+        for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
         submessages.push({ messageType: 4, tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) } });
         primitives.push({ rows: rows.map((cells, i) => ({ is_header: i === 0, cells })), __typename: "GenATableUXPrimitive" });
     }
@@ -931,7 +934,7 @@ function buildMenu() {
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -952,8 +955,8 @@ function buildMenu2() {
             ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
         ]),
         guide("MEDIA & NEW TOOLS", [
-            ["play / song / music <q>", "Audio/song download"], ["video <q>", "Video download"],
-            ["yts2 <q>", "YouTube search"], ["ytmp3 / ytmp4 <url>", "YT audio/video DL"],
+            ["play / ytplay / song / music <q>", "Audio/song download"], ["video <q>", "Video download"],
+            ["yts2 <q>", "YouTube search"], ["ytmp3 / ytmp4 / ymp4 <url>", "YT audio/video DL"],
             ["insta / fb <url>", "Insta/FB DL"], ["tourl", "Media -> URL"],
             ["mp3", "Video -> MP3"], ["image / logo", "AI image & logo"],
             ["tts / calc / qr / short / quote / dice / coin / fact / joke", "Extra utilities"],
@@ -969,7 +972,7 @@ function buildMenu3(userName) {
         banner(),
         box("DASHBOARD", [`🙋 User : ${userName}`, `👑 Owner : ${CONFIG.OWNER_NAME}`, `🎨 Theme : ${t.name} (#${t.id}/100)`, `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`, `👥 Users : ${knownUsers.size}`]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle"]),
-        box("MEDIA & DL", ["play • song • music • video • yts2 • ytmp3 • ytmp4 • insta • fb • mp3 • tourl"]),
+        box("MEDIA & DL", ["play • ytplay • song • music • video • yts2 • ytmp3 • ytmp4 • ymp4 • insta • fb • mp3 • tourl"]),
         box("NEW TOOLS", ["tts • calc • qr • short • quote • dice • coin • fact • joke • base64 • hash • uuid • reverse • translate • password • bmi • age • emojimix • stats • image • logo • creact"]),
     ].join("\n\n");
 }
@@ -1005,14 +1008,14 @@ function buildSettingsText() {
     ].join("\n\n");
 }
 
-// ===================== AUTODL (autodl.js logic) & MEDIA API HELPERS =====================
+// ===================== AUTODL & SOCIAL API HELPERS =====================
 function extractFirstUrl(text = "") {
     const m = text.match(/https?:\/\/[^\s]+/i);
     return m ? m[0].replace(/[)>\].,]+$/, "") : null;
 }
 
 function findStreamUrlDeep(node, keys, depth = 0) {
-    if (!node || depth > 6) return "";
+    if (!node || depth > 7) return "";
     if (typeof node === "string") {
         if (!/^https?:\/\//i.test(node)) return "";
         if (/youtube\.com\/watch|youtu\.be\//i.test(node)) return "";
@@ -1033,7 +1036,43 @@ function findStreamUrlDeep(node, keys, depth = 0) {
     return "";
 }
 
+async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto") {
+    const ep = `${endpointPrefix}${encodeURIComponent(targetValue)}`;
+    const res = await fetch(ep, { headers: { Accept: "application/json, */*", "User-Agent": "Mozilla/5.0" } });
+    if (!res.ok) return null;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("video/") || ct.includes("audio/")) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (isValidMediaBuffer(buf, 4096)) return { buffer: buf, isAudio: ct.includes("audio/") || mode === "audio" };
+        return null;
+    }
+    const json = await res.json().catch(() => null);
+    if (!json) return null;
+    const mediaUrl = findStreamUrlDeep(json, [
+        "audio_url", "audioUrl", "mp3", "video_url", "videoUrl", "hd", "sd", "download_url", "media_url", "url", "link", "stream",
+    ]);
+    if (!mediaUrl) return null;
+    const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: targetValue } });
+    if (!dl.ok) return null;
+    const buf = Buffer.from(await dl.arrayBuffer());
+    if (!isValidMediaBuffer(buf, 4096)) return null;
+    const isAudio = mode === "audio" || /\.(mp3|m4a|ogg|opus|wav)(\?|$)/i.test(mediaUrl);
+    return { buffer: buf, url: mediaUrl, isAudio, title: json.title || json.data?.title || "" };
+}
+
 async function fetchMediaFromUrl(url, mode = "auto") {
+    const isFb = /(fb\.watch|facebook\.com)/i.test(url);
+    const isIg = /instagram\.com/i.test(url);
+
+    if (isFb) {
+        const fbRes = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, mode).catch(() => null);
+        if (fbRes?.buffer) return fbRes;
+    }
+    if (isIg) {
+        const igRes = await fetchFromWorkerEndpoint(CONFIG.INSTA_API_URL, url, mode).catch(() => null);
+        if (igRes?.buffer) return igRes;
+    }
+
     const customApis = [process.env.AUTODL_API, process.env.YT_DL_API, process.env.AUDIO_DL_API].filter(Boolean);
     for (const api of customApis) {
         try {
@@ -1195,8 +1234,104 @@ async function handleYts2Search(sock, remoteJid, msg, query) {
     }
 }
 
+async function handlePlayCommand(sock, remoteJid, msg, query) {
+    const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+    await sock.sendMessage(remoteJid, { react: { text: "🎧", key: msg.key } }).catch(() => {});
+    const p = CONFIG.PREFIX;
+
+    let finalUrl = query;
+    let title = "YouTube Video";
+    let thumbUrl = null;
+
+    if (!/^(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i.test(query)) {
+        try {
+            const items = await fetchYts2Results(query);
+            if (!items.length) return reply("No results found on YouTube.");
+            const video = items[0];
+            finalUrl = video.url || video.link || (video.videoId ? `https://youtu.be/${video.videoId}` : query);
+            title = video.title || video.name || "YouTube Video";
+            thumbUrl = video.thumbnails?.find((t) => t.width === 320)?.url || video.thumbnails?.[0]?.url || video.thumbnail || null;
+        } catch (err) {
+            return reply(`❌ Play search error: ${err?.message || "error"}`);
+        }
+    } else {
+        const videoId = query.match(/(?:youtube\.com\/(?:watch\?.*v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)?.[1];
+        if (videoId) {
+            try {
+                const items = await fetchYts2Results(videoId);
+                const video = items.find((item) => item.videoId === videoId) || items[0];
+                if (video) {
+                    title = video.title || video.name || title;
+                    thumbUrl = video.thumbnails?.find((t) => t.width === 320)?.url || video.thumbnails?.[0]?.url || video.thumbnail || null;
+                }
+            } catch {}
+        }
+    }
+
+    let jpegThumbnail = null;
+    try {
+        if (thumbUrl) {
+            const res = await fetch(thumbUrl);
+            if (res.ok) jpegThumbnail = Buffer.from(await res.arrayBuffer());
+        }
+    } catch {}
+
+    await sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
+
+    try {
+        await sock.relayMessage(
+            remoteJid,
+            {
+                buttonsMessage: {
+                    text: `🎬 *${title}*\n\nChoose a format to download:`,
+                    contentText: `🎬 *${title}*\n\nChoose a format to download:`,
+                    footerText: `「 ${CONFIG.BOT_NAME} 」`,
+                    locationMessage: {
+                        name: title,
+                        address: "YouTube Download",
+                        ...(jpegThumbnail ? { jpegThumbnail } : {}),
+                    },
+                    buttons: [
+                        { buttonId: `${p}ytmp3 ${finalUrl}`, buttonText: { displayText: "MP3" }, type: 1 },
+                        { buttonId: `${p}ymp4 ${finalUrl}`, buttonText: { displayText: "MP4" }, type: 1 },
+                    ],
+                    headerType: 6,
+                },
+            },
+            {
+                additionalNodes: [
+                    {
+                        tag: "biz",
+                        attrs: {},
+                        content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }],
+                    },
+                ],
+            }
+        );
+    } catch {
+        await buttonJs.send(sock, remoteJid, msg, {
+            imageUrl: thumbUrl || CONFIG.MENU_IMAGE,
+            title: `🎬 ${title}`,
+            text: `🎬 *${title}*\n🔗 ${finalUrl}\n\nMP3 sathi: \`${p}ytmp3 ${finalUrl}\`\nMP4 sathi: \`${p}ymp4 ${finalUrl}\``,
+            buttons: [
+                { id: `${p}ytmp3 ${finalUrl}`, text: "🎙️ MP3" },
+                { id: `${p}ymp4 ${finalUrl}`, text: "🎞️ MP4" },
+            ],
+        });
+    }
+}
+
 async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+
+    if (kind === "video") {
+        const workerVideo = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, query, "video").catch(() => null);
+        if (workerVideo?.buffer && isValidMediaBuffer(workerVideo.buffer, 4096)) {
+            await sock.sendMessage(remoteJid, { video: workerVideo.buffer, mimetype: "video/mp4", caption: `🎬 *${workerVideo.title || query}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
+            return;
+        }
+    }
+
     let items = [];
     try { items = await fetchYts2Results(query); } catch (err) { return reply(`❌ *${kind.toUpperCase()}* API error: ${err?.message || "error"}`); }
     const first = items[0] || null;
@@ -1262,7 +1397,7 @@ const KNOWN_COMMANDS = new Set([
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
     "chatbot", "autovv", "automenu", "menustyle", "alive", "theme", "creact", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
-    "play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb",
+    "play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb",
     "image", "logo", "pair", "tourl", "upload", "geturl", "uguu",
     "tts", "calc", "qr", "short", "quote", "q", "stats",
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
@@ -1673,7 +1808,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "yts2": { if (!query) return reply(`Usage: yts2 <query>`); await reply(`🔎 Searching *${query}*...`); await handleYts2Search(sock, remoteJid, msg, query); break; }
                 case "play":
-                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); await reply(`🎶 Searching *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, cmd === "song" ? "music" : "play", query); break; }
+                case "ytplay": { if (!query) return reply(`Usage: ${CONFIG.PREFIX}play <youtube link or search query>`); await handlePlayCommand(sock, remoteJid, msg, query); break; }
+                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); await reply(`🎶 Searching *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "music": { if (!query) return reply(`Usage: music <song name>`); await reply(`🎼 Fetching music for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "video": { if (!query) return reply(`Usage: video <query>`); await reply(`🎬 Fetching video for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "video", query); break; }
                 case "ytmp3": {
@@ -1686,12 +1822,35 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "ytmp4":
-                case "insta":
-                case "fb": {
+                case "ymp4": {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: ${cmd} <url>`);
                     await reply(`📥 Downloading ${cmd.toUpperCase()}...`);
                     await runAutoDl(sock, remoteJid, msg, url, true);
+                    break;
+                }
+                case "insta": {
+                    const url = extractFirstUrl(query);
+                    if (!url) return reply(`Usage: insta <url>`);
+                    await reply(`📥 Downloading INSTA...`);
+                    const igMedia = await fetchFromWorkerEndpoint(CONFIG.INSTA_API_URL, url, "auto");
+                    if (igMedia?.buffer) {
+                        await sock.sendMessage(remoteJid, { video: igMedia.buffer, mimetype: "video/mp4", caption: `📸 *${CONFIG.BOT_NAME}* INSTA` }, { quoted: msg });
+                    } else {
+                        await runAutoDl(sock, remoteJid, msg, url, true);
+                    }
+                    break;
+                }
+                case "fb": {
+                    const url = extractFirstUrl(query);
+                    if (!url) return reply(`Usage: fb <url>`);
+                    await reply(`📥 Downloading FB...`);
+                    const fbMedia = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, "auto");
+                    if (fbMedia?.buffer) {
+                        await sock.sendMessage(remoteJid, { video: fbMedia.buffer, mimetype: "video/mp4", caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
+                    } else {
+                        await runAutoDl(sock, remoteJid, msg, url, true);
+                    }
                     break;
                 }
                 case "image": {
