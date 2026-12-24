@@ -28,6 +28,7 @@ const CONFIG = {
     PREFIX: ".",
     MENU_IMAGE: "https://sam-cdn.zone.id/files/9bbEXsGeGi.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
+    YTS2_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
     PORT: Number(process.env.PORT || 8000),
     // Session is kept strictly in environment variables (never hardcoded in source)
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
@@ -133,9 +134,8 @@ function menuButtons(page = 1) {
         ],
         2: [
             cmd("play", "🎶"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
-            cmd("mp3", "🎙️"), cmd("image", "🖼️"), cmd("tourl", "☁️"),
+            cmd("yts2", "🔎"), cmd("mp3", "🎙️"), cmd("image", "🖼️"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
-            { id: `${p}settings`, text: "⚙️ Settings" },
             back,
         ],
         3: [
@@ -205,7 +205,7 @@ function menuSections() {
     return [
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
-            row("menu4", "Tap menu"),
+            row("menu4", "Tap menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
@@ -221,12 +221,12 @@ function menuSections() {
                 description: `Tap: ${settings[key] ? "OFF" : "ON"} kara`,
             })),
             row("mode public", "Sarvansathi"), row("mode private", "Fakt owner"),
-            row("btnmode off", "Buttons band, number menu"),
+            row("btnmode on", "Buttons chalu"), row("btnmode off", "Buttons band, number menu"),
         ] },
         { title: "MEDIA & TOOLS", rows: [
             row("play", "Play song"), row("song", "Song search"), row("music", "Music API"),
-            row("video", "Video API"), row("mp3", "Video to MP3"), row("image", "AI image"),
-            row("tourl", "Upload media to URL"), row("pair", "Pairing code"),
+            row("video", "Video API"), row("yts2", "YouTube search API"), row("mp3", "Video to MP3"),
+            row("image", "AI image"), row("tourl", "Upload media to URL"), row("pair", "Pairing code"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("connect", "Multi-session"),
@@ -246,6 +246,8 @@ const buttonJs = {
                 id: `${CONFIG.PREFIX}mode ${cur.mode === "public" ? "private" : "public"}`,
                 text: `Mode: ${cur.mode.toUpperCase()}`,
             },
+            { id: `${CONFIG.PREFIX}menu`, text: "🏠 Menu" },
+            { id: `${CONFIG.PREFIX}allcmd`, text: "📜 AllCmd" },
             { id: `${CONFIG.PREFIX}btnmode off`, text: "🔢 Number Menu" },
         ];
     },
@@ -741,7 +743,7 @@ async function sendBoxMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -760,7 +762,7 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (single card: image + table via richResponseMessage) =====================
+// ===================== TABLE MENU (clean rich response without white box) =====================
 let menuImageCache = { srcUrl: "", media: null, at: 0 };
 
 async function getMenuImageMedia(sock) {
@@ -815,53 +817,13 @@ async function sendTableMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const media = await getMenuImageMedia(sock);
-    const directPath = media?.directPath || "";
-    const mediaUrl = media?.url || (directPath ? `https://mmg.whatsapp.net${directPath}` : "");
-    const thumbB64 = media?.jpegThumbnail ? Buffer.from(media.jpegThumbnail).toString("base64") : "";
-    const thumbUri = thumbB64 ? `data:image/jpeg;base64,${thumbB64}` : "";
-
-    const submessages = [];
-    const primitives = [];
-
-    if (media?.mediaKey && mediaUrl) {
-        const mediaObj = {
-            url: mediaUrl,
-            mime_type: media.mimetype || "image/jpeg",
-            width: media.width || 1024,
-            height: media.height || 1024,
-            ...(directPath ? { direct_path: directPath } : {}),
-            media_key: Buffer.from(media.mediaKey).toString("base64"),
-            ...(media.fileSha256 ? { file_sha256: Buffer.from(media.fileSha256).toString("base64") } : {}),
-            ...(media.fileEncSha256 ? { file_enc_sha256: Buffer.from(media.fileEncSha256).toString("base64") } : {}),
-            ...(thumbB64 ? { jpeg_thumbnail: thumbB64 } : {}),
-        };
-        submessages.push({
-            messageType: 1,
-            gridImageMetadata: {
-                gridImageUrl: { imagePreviewUrl: thumbUri || mediaUrl },
-                imageUrls: [{
-                    imagePreviewUrl: thumbUri || mediaUrl,
-                    imageHighResUrl: mediaUrl,
-                    sourceUrl: CONFIG.MENU_IMAGE,
-                }],
-            },
-        });
-        primitives.push({
-            media: mediaObj,
-            imagine_type: "IMAGE",
-            status: { status: "READY" },
-            __typename: "GenAIImaginePrimitive",
-        });
-    }
-
-    submessages.push({ messageType: 2, messageText: header });
-    primitives.push({ text: header, __typename: "GenAIMarkdownTextUXPrimitive" });
+    const submessages = [{ messageType: 2, messageText: header }];
+    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
 
     for (const [title, list] of groups) {
         const rows = [[title, "", ""]];
@@ -933,9 +895,9 @@ function buildMenu() {
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "ping", "ping2"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "ping", "ping2"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "mp3", "image", "tourl", "pair"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "pair"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -948,6 +910,7 @@ function buildMenu2() {
         banner("Command Guide"),
         guide("GENERAL", [
             ["menu / menu2 / menu3 / menu4", "Command menus"],
+            ["allcmd", "All commands list"],
             ["settings", "Live ON/OFF buttons"],
             ["setprefix <p>", "Change command prefix"],
             ["noprefix on|off", "Run without prefix"],
@@ -967,8 +930,9 @@ function buildMenu2() {
             ["autobgm on|off", "Auto BGM"],
         ]),
         guide("MEDIA, TOOLS & CONNECT", [
-            ["play / song / music <q>", "Audio/song search & download"],
-            ["video <q>", "Video search & download"],
+            ["play / song / music <q>", "Audio/song search & download (yts2)"],
+            ["video <q>", "Video search & download (yts2)"],
+            ["yts2 <q>", "YouTube search API"],
             ["tourl", "Reply media -> sam-cdn URL"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
@@ -988,10 +952,10 @@ function buildMenu3(userName) {
             `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
             `👥 Users : ${knownUsers.size}`,
         ]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
+        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd"]),
         box("SETTINGS", ["settings • setprefix • noprefix • setimg • botname • ownername • setownernumber • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
         box("SYSTEM", ["ping • ping2"]),
-        box("SEARCH & TOOLS", ["play • song • music • video • image • tourl"]),
+        box("SEARCH & TOOLS", ["play • song • music • video • yts2 • image • tourl"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
@@ -1035,6 +999,7 @@ function buildSettingsText() {
             `🔤 Prefix : *${CONFIG.PREFIX}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
         ]),
+        box("MENUS", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "status", "btnmode"])),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
         `👇 _ON/OFF sathi khali tap kara_`,
     ].join("\n\n");
@@ -1079,7 +1044,7 @@ async function fetchMediaFromUrl(url) {
 }
 
 function findMediaUrlDeep(node, depth = 0) {
-    if (!node || depth > 4) return "";
+    if (!node || depth > 5) return "";
     if (typeof node === "string") {
         return /^https?:\/\//i.test(node) && !/youtube\.com\/watch|youtu\.be\//i.test(node) ? node : "";
     }
@@ -1108,110 +1073,112 @@ function findMediaUrlDeep(node, depth = 0) {
     return "";
 }
 
-function extractMediaCandidate(payload) {
-    if (!payload || typeof payload !== "object") return null;
-    const data = payload.data || payload.result || payload;
-    const title = data.title || payload.title || data.name || "";
-    const mediaUrl = findMediaUrlDeep(data) || findMediaUrlDeep(payload);
-    const thumbnail = data.thumbnail || data.thumb || data.image || payload.thumbnail || "";
-    return { title, mediaUrl, thumbnail, raw: data };
+function extractYts2Items(payload) {
+    if (!payload) return [];
+    const root = Array.isArray(payload)
+        ? payload
+        : payload.results || payload.videos || payload.items || payload.data?.results || payload.data?.videos || payload.data || payload.result || [];
+    if (Array.isArray(root)) return root;
+    if (typeof root === "object") {
+        for (const key of ["videos", "results", "items", "data"]) {
+            if (Array.isArray(root[key])) return root[key];
+        }
+    }
+    return [];
+}
+
+async function fetchYts2Results(query) {
+    const url = `${CONFIG.YTS2_API_URL}${encodeURIComponent(query)}`;
+    const res = await fetch(url, { headers: { Accept: "application/json, */*" } });
+    if (!res.ok) throw new Error(`yts2 HTTP ${res.status}`);
+    const json = await res.json();
+    return extractYts2Items(json);
+}
+
+async function handleYts2Search(sock, remoteJid, msg, query) {
+    const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+    try {
+        const items = await fetchYts2Results(query);
+        if (!items.length) return reply(`❌ No yts2 results for: *${query}*`);
+
+        const top = items.slice(0, 6);
+        const lines = top.map((it, idx) => {
+            const title = it.title || it.name || "Untitled";
+            const dur = it.timestamp || it.duration || it.durationText || "";
+            const views = it.views || it.viewCount || "";
+            const link = it.url || it.link || (it.videoId ? `https://youtu.be/${it.videoId}` : "");
+            return [
+                `${idx + 1}. *${title}*`,
+                dur || views ? `   ⏱ ${dur || "-"} · 👁 ${views || "-"}` : "",
+                link ? `   🔗 ${link}` : "",
+            ].filter(Boolean).join("\n");
+        });
+
+        await reply(`🔎 *${CONFIG.BOT_NAME} YTS2 SEARCH*\nQuery: *${query}*\n\n${lines.join("\n\n")}`);
+    } catch (err) {
+        await reply(`❌ YTS2 API error: ${err?.message || "error"}`);
+    }
 }
 
 async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
-    const encoded = encodeURIComponent(query);
 
-    const endpointsByKind = {
-        play: [
-            `https://api.sayan-nexuswork.workers.dev/play?query=${encoded}`,
-            `https://api.sayan-nexuswork.workers.dev/music?query=${encoded}`,
-        ],
-        music: [
-            `https://api.sayan-nexuswork.workers.dev/music?query=${encoded}`,
-            `https://api.sayan-nexuswork.workers.dev/play?query=${encoded}`,
-        ],
-        video: [
-            `https://api.sayan-nexuswork.workers.dev/video?query=${encoded}`,
-        ],
-    };
+    let items = [];
+    try {
+        items = await fetchYts2Results(query);
+    } catch (err) {
+        return reply(`❌ *${kind.toUpperCase()}* API error: ${err?.message || "error"}`);
+    }
 
-    const urls = endpointsByKind[kind] || endpointsByKind.play;
-    let candidate = null;
+    const first = items[0] || null;
+    if (!first) {
+        return reply(`❌ *${kind.toUpperCase()}* API could not fetch: *${query}*`);
+    }
 
-    for (const apiUrl of urls) {
+    const label = first.title || first.name || query;
+    const watchUrl = first.url || first.link || (first.videoId ? `https://youtu.be/${first.videoId}` : "");
+    const directMediaUrl = findMediaUrlDeep(first);
+
+    if (directMediaUrl) {
         try {
-            const res = await fetch(apiUrl, { headers: { Accept: "application/json, */*" } });
-            if (!res.ok) continue;
-            const contentType = res.headers.get("content-type") || "";
-            if (/audio|video/i.test(contentType)) {
-                const buf = Buffer.from(await res.arrayBuffer());
+            const dl = await fetch(directMediaUrl);
+            if (dl.ok) {
+                const buf = Buffer.from(await dl.arrayBuffer());
                 if (buf.length > 1024) {
-                    candidate = { title: query, buffer: buf, isAudio: kind !== "video" };
-                    break;
-                }
-            }
-            const text = await res.text();
-            let json = null;
-            try {
-                json = JSON.parse(text);
-            } catch {
-                const match = text.match(/https?:\/\/[^\s"'<>]+/i);
-                if (match) candidate = { title: query, mediaUrl: match[0] };
-            }
-            if (json) {
-                const parsed = extractMediaCandidate(json);
-                if (parsed?.mediaUrl) {
-                    candidate = parsed;
-                    break;
+                    if (kind === "video") {
+                        await sock.sendMessage(remoteJid, {
+                            video: buf,
+                            caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
+                        }, { quoted: msg });
+                        return;
+                    }
+                    await sock.sendMessage(remoteJid, {
+                        audio: buf,
+                        mimetype: "audio/mpeg",
+                        ptt: false,
+                    }, { quoted: msg });
+                    return;
                 }
             }
         } catch {}
     }
 
-    if (!candidate?.buffer && !candidate?.mediaUrl) {
-        return reply(`❌ *${kind.toUpperCase()}* API could not fetch: *${query}*`);
+    const thumb = first.thumbnail || first.thumb || first.image || "";
+    const meta = [
+        kind === "video" ? `🎬 *${label}*` : `🎧 *${label}*`,
+        first.timestamp || first.duration ? `⏱ ${first.timestamp || first.duration}` : "",
+        first.author?.name || first.channel || "",
+        watchUrl ? `🔗 ${watchUrl}` : "",
+        `⚡ ${CONFIG.BOT_NAME}`,
+    ].filter(Boolean).join("\n");
+
+    if (thumb) {
+        try {
+            await sock.sendMessage(remoteJid, { image: { url: thumb }, caption: meta }, { quoted: msg });
+            return;
+        } catch {}
     }
-
-    const label = candidate.title || query;
-    if (candidate.buffer) {
-        if (kind === "video") {
-            await sock.sendMessage(remoteJid, {
-                video: candidate.buffer,
-                caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
-            }, { quoted: msg });
-        } else {
-            await sock.sendMessage(remoteJid, {
-                audio: candidate.buffer,
-                mimetype: "audio/mpeg",
-                ptt: false,
-            }, { quoted: msg });
-        }
-        return;
-    }
-
-    try {
-        const dl = await fetch(candidate.mediaUrl);
-        if (dl.ok) {
-            const buf = Buffer.from(await dl.arrayBuffer());
-            if (buf.length > 1024) {
-                if (kind === "video") {
-                    await sock.sendMessage(remoteJid, {
-                        video: buf,
-                        caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
-                    }, { quoted: msg });
-                    return;
-                }
-                await sock.sendMessage(remoteJid, {
-                    audio: buf,
-                    mimetype: "audio/mpeg",
-                    ptt: false,
-                }, { quoted: msg });
-                return;
-            }
-        }
-    } catch {}
-
-    await reply(`🎧 *${label}*\n🔗 ${candidate.mediaUrl}`);
+    await reply(meta);
 }
 
 // ===================== RECONNECT & KEEPALIVE =====================
@@ -1248,7 +1215,7 @@ const KNOWN_COMMANDS = new Set([
     "mp3", "settings", "allcmd", "ping", "ping2", "mode",
     "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber",
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
-    "play", "song", "music", "video", "image", "pair",
+    "play", "song", "music", "video", "yts2", "image", "pair",
     "tourl", "upload", "geturl", "uguu",
 ]);
 
@@ -1736,6 +1703,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
                     }
                     await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+
+                case "yts2": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}yts2 <song or video query>`);
+                    await reply(`🔎 Searching *${query}* on yts2...`);
+                    await handleYts2Search(sock, remoteJid, msg, query);
                     break;
                 }
 
