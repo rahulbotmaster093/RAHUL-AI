@@ -732,6 +732,7 @@ async function sendBoxMenu(sock, jid, userName) {
         banner(`${settings.mode} mode · ${formatUptime(Date.now() - startTime)}`),
         ``,
         `👑 *Owner:* ${CONFIG.OWNER_NAME}`,
+        ...(CONFIG.OWNER_NUMBER ? [`📱 *Owner No:* ${CONFIG.OWNER_NUMBER}`] : []),
         `👤 *User:* ${userName}`,
         `💾 *Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
         `👥 *Users:* ${knownUsers.size}`,
@@ -759,47 +760,43 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (clean rich response + working imageMessage) =====================
-let menuImageCache = { srcUrl: "", buffer: null, at: 0 };
+// ===================== TABLE MENU (single card: image + table via richResponseMessage) =====================
+let menuImageCache = { srcUrl: "", media: null, at: 0 };
 
-async function fetchMenuImageBuffer() {
+async function getMenuImageMedia(sock) {
     if (
         menuImageCache.srcUrl === CONFIG.MENU_IMAGE &&
-        menuImageCache.buffer?.length &&
+        menuImageCache.media?.mediaKey &&
         Date.now() - menuImageCache.at < 60 * 60 * 1000
     ) {
-        return menuImageCache.buffer;
+        return menuImageCache.media;
     }
-    const res = await fetch(CONFIG.MENU_IMAGE);
-    if (!res.ok) throw new Error(`image link HTTP ${res.status}`);
-    const body = Buffer.from(await res.arrayBuffer());
-    if (!body.length) throw new Error("empty image buffer");
-    menuImageCache = { srcUrl: CONFIG.MENU_IMAGE, buffer: body, at: Date.now() };
-    return body;
-}
 
-async function sendMenuImageCard(sock, jid, userName) {
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    const caption = [
-        banner(`${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}`),
-        `👑 *Owner:* ${CONFIG.OWNER_NAME}`,
-        ...(CONFIG.OWNER_NUMBER ? [`📱 *Owner No:* ${CONFIG.OWNER_NUMBER}`] : []),
-        `👤 *User:* ${userName}`,
-        `💾 *Free RAM:* ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
-        `👥 *Users:* ${knownUsers.size}`,
-    ].join("\n");
+    let body = null;
+    try {
+        const res = await fetch(CONFIG.MENU_IMAGE);
+        if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length) body = buf;
+        }
+    } catch (err) {
+        console.log("[TABLE] Image fetch failed:", err?.message || err);
+    }
 
     try {
-        const imgBuf = await fetchMenuImageBuffer();
-        await sock.sendMessage(jid, { image: imgBuf, caption });
-    } catch (err) {
-        console.log("[MENU-IMG] Buffer send failed, trying URL:", err?.message || err);
-        try {
-            await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption });
-        } catch (err2) {
-            console.log("[MENU-IMG] URL send failed:", err2?.message || err2);
+        const prepared = await prepareWAMessageMedia(
+            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
+            { upload: sock.waUploadToServer },
+        );
+        const imgMsg = prepared?.imageMessage || null;
+        if (imgMsg?.mediaKey && (imgMsg.url || imgMsg.directPath)) {
+            menuImageCache = { srcUrl: CONFIG.MENU_IMAGE, media: imgMsg, at: Date.now() };
+            return imgMsg;
         }
+    } catch (err) {
+        console.log("[TABLE] Media prepare failed:", err?.message || err);
     }
+    return null;
 }
 
 async function sendTableMenu(sock, jid, userName) {
@@ -823,10 +820,49 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    await sendMenuImageCard(sock, jid, userName);
+    const media = await getMenuImageMedia(sock);
+    const directPath = media?.directPath || "";
+    const mediaUrl = media?.url || (directPath ? `https://mmg.whatsapp.net${directPath}` : "");
+    const thumbB64 = media?.jpegThumbnail ? Buffer.from(media.jpegThumbnail).toString("base64") : "";
+    const thumbUri = thumbB64 ? `data:image/jpeg;base64,${thumbB64}` : "";
 
-    const submessages = [{ messageType: 2, messageText: header }];
-    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
+    const submessages = [];
+    const primitives = [];
+
+    if (media?.mediaKey && mediaUrl) {
+        const mediaObj = {
+            url: mediaUrl,
+            mime_type: media.mimetype || "image/jpeg",
+            width: media.width || 1024,
+            height: media.height || 1024,
+            ...(directPath ? { direct_path: directPath } : {}),
+            media_key: Buffer.from(media.mediaKey).toString("base64"),
+            ...(media.fileSha256 ? { file_sha256: Buffer.from(media.fileSha256).toString("base64") } : {}),
+            ...(media.fileEncSha256 ? { file_enc_sha256: Buffer.from(media.fileEncSha256).toString("base64") } : {}),
+            ...(thumbB64 ? { jpeg_thumbnail: thumbB64 } : {}),
+        };
+        submessages.push({
+            messageType: 1,
+            gridImageMetadata: {
+                gridImageUrl: { imagePreviewUrl: thumbUri || mediaUrl },
+                imageUrls: [{
+                    imagePreviewUrl: thumbUri || mediaUrl,
+                    imageHighResUrl: mediaUrl,
+                    sourceUrl: CONFIG.MENU_IMAGE,
+                }],
+            },
+        });
+        primitives.push({
+            media: mediaObj,
+            imagine_type: "IMAGE",
+            status: { status: "READY" },
+            __typename: "GenAIImaginePrimitive",
+        });
+    }
+
+    submessages.push({ messageType: 2, messageText: header });
+    primitives.push({ text: header, __typename: "GenAIMarkdownTextUXPrimitive" });
+
     for (const [title, list] of groups) {
         const rows = [[title, "", ""]];
         for (let i = 0; i < list.length; i += 3) {
@@ -841,6 +877,7 @@ async function sendTableMenu(sock, jid, userName) {
             __typename: "GenATableUXPrimitive",
         });
     }
+
     const footer = `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`;
     submessages.push({ messageType: 2, messageText: footer });
     primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
@@ -1439,7 +1476,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         settings.menuImage = directUrl;
                         saveSettings(settings);
                         syncConfigFromSettings();
-                        menuImageCache = { srcUrl: "", buffer: null, at: 0 };
+                        menuImageCache = { srcUrl: "", media: null, at: 0 };
                         await reply(`✅ Menu image updated to:\n${directUrl}`);
                         break;
                     }
@@ -1461,7 +1498,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         settings.menuImage = uploadUrl;
                         saveSettings(settings);
                         syncConfigFromSettings();
-                        menuImageCache = { srcUrl: "", buffer: null, at: 0 };
+                        menuImageCache = { srcUrl: "", media: null, at: 0 };
                         await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
                     } catch (err) {
                         await reply(`❌ setimg failed: ${err?.message || "error"}`);
