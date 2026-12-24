@@ -199,7 +199,7 @@ function menuButtons(page = 1) {
         ],
         2: [
             cmd("play", "🎶"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
-            cmd("yts2", "🔎"), cmd("mp3", "🎙️"), cmd("image", "🖼️"), cmd("tourl", "☁️"),
+            cmd("yts2", "🔎"), cmd("mp3", "🎙️"), cmd("image", "🖼️"), cmd("logo", "✨"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
             back,
         ],
@@ -209,7 +209,7 @@ function menuButtons(page = 1) {
         ],
         4: [
             cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("ping3", "🚀"), cmd("alive", "💚"),
-            cmd("theme", "🎨"), cmd("menustyle", "📐"), cmd("tourl", "☁️"), cmd("setprefix", "✏️"),
+            cmd("theme", "🎨"), cmd("menustyle", "📐"), cmd("logo", "✨"), cmd("tourl", "☁️"), cmd("setprefix", "✏️"),
             cmd("status", "📸"), cmd("settings", "⚙️"),
             cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
         ],
@@ -289,7 +289,7 @@ function menuSections() {
         { title: "MEDIA & TOOLS", rows: [
             row("play", "Play song"), row("song", "Song search"), row("music", "Music API"),
             row("video", "Video API"), row("yts2", "YouTube search API"), row("mp3", "Video to MP3"),
-            row("image", "AI image"), row("tourl", "Upload media to URL"), row("pair", "Pairing code"),
+            row("image", "AI image"), row("logo", "AI logo maker"), row("tourl", "Upload media to URL"), row("pair", "Pairing code"),
             row("creact", "Channel react"), row("update", "GitHub update"), row("restart", "Restart bot"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
@@ -325,23 +325,23 @@ const buttonJs = {
                 console.log("[BUTTONS] Poll send failed:", err?.message || err);
             }
         }
-        const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
+        const foot = footer || `★ ${CONFIG.BOT_NAME} ★ ${CONFIG.OWNER_NAME} ★`;
         const options = list
             ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
             : buttons;
-        const numbered = options.length
-            ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
-            : `${text}\n\n_${foot}_`;
+        const bodyText = text
+            ? `${text}\n\n_${foot}_`
+            : `_${foot}_`;
         const opts = quoted ? { quoted } : undefined;
         let sent;
         if (imageUrl && settings.menuStyle !== "text") {
             try {
-                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: numbered }, opts);
+                sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: bodyText }, opts);
             } catch (err) {
                 console.log("[MEDIA] Image send failed, sending text:", err?.message || err);
             }
         }
-        if (!sent) sent = await sock.sendMessage(jid, { text: numbered }, opts);
+        if (!sent) sent = await sock.sendMessage(jid, { text: bodyText }, opts);
         if (sent?.key?.id && options.length) {
             numberMenus.set(sent.key.id, options.map((o) => o.id));
             if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
@@ -876,7 +876,7 @@ async function sendBoxMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "logo", "tourl", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -910,7 +910,7 @@ async function sendTableMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "logo", "tourl", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -987,7 +987,7 @@ function buildMenu() {
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "pair", "update", "restart"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "logo", "tourl", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -1022,6 +1022,7 @@ function buildMenu2() {
             ["tourl", "Reply media -> sam-cdn URL"],
             ["mp3", "Video to MP3"],
             ["image <prompt>", "AI image"],
+            ["logo <text>", "AI logo maker"],
             ["pair <num>", "Pairing code"],
             ["connect <SID>", "Multi-session connect"],
         ]),
@@ -1044,7 +1045,7 @@ function buildMenu3(userName) {
         box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle"]),
         box("SETTINGS", ["settings • setprefix • setimg • setaliveimg • setping • botname • ownername • setownernumber • mode • btnmode"]),
         box("SYSTEM", ["ping • ping2 • ping3 • uptime • sysinfo • owner • jid • broadcast • update • restart"]),
-        box("SEARCH & TOOLS", ["play • song • music • video • yts2 • image • tourl • creact"]),
+        box("SEARCH & TOOLS", ["play • song • music • video • yts2 • image • logo • tourl • creact"]),
         box("EDIT", ["mp3"]),
         box("CONNECT", ["pair • connect", "rahulaiconnect="]),
         box("STATUS", ["send • sent • give"]),
@@ -1337,7 +1338,7 @@ const KNOWN_COMMANDS = new Set([
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
     "chatbot", "autovv", "automenu", "menustyle", "alive", "theme", "creact", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
-    "play", "song", "music", "video", "yts2", "image", "pair",
+    "play", "song", "music", "video", "yts2", "image", "logo", "pair",
     "tourl", "upload", "geturl", "uguu",
 ]);
 
@@ -2023,6 +2024,18 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         await sock.sendMessage(remoteJid, { image: { url: imgUrl }, caption: `🖼️ *${CONFIG.BOT_NAME}* — ${query}` }, { quoted: msg });
                     } catch {
                         await reply(`❌ Image generation failed for: ${query}`);
+                    }
+                    break;
+                }
+
+                case "logo": {
+                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}logo <text>`);
+                    const logoPrompt = `modern vector esport gaming logo emblem for "${query}", neon glowing edges, dark background, ultra sharp, centered`;
+                    const logoUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(logoPrompt)}?nologo=true`;
+                    try {
+                        await sock.sendMessage(remoteJid, { image: { url: logoUrl }, caption: `✨ *${CONFIG.BOT_NAME} LOGO* — *${query}*\n★ ${CONFIG.OWNER_NAME} ★` }, { quoted: msg });
+                    } catch {
+                        await reply(`❌ Logo generation failed for: ${query}`);
                     }
                     break;
                 }
