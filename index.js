@@ -848,12 +848,12 @@ function box(title, lines) {
 function banner(subtitle) {
     const t = getActiveTheme();
     if (settings.menuStyle === "small") {
-        return `${t.icon} *${CONFIG.BOT_NAME}* [T#${t.id}] · ${subtitle}`;
+        return `${t.icon} *${CONFIG.BOT_NAME}*`;
     }
     if (settings.menuStyle === "big") {
-        return `╔════════════════════╗\n  ${t.icon} *${CONFIG.BOT_NAME}* #${t.id}\n  _${t.name}_\n╚════════════════════╝\n_${subtitle}_`;
+        return `╔════════════════════╗\n  ${t.icon} *${CONFIG.BOT_NAME}*\n╚════════════════════╝`;
     }
-    return `${t.icon} *${CONFIG.BOT_NAME}* · _${t.name} (T#${t.id}) · Style:${settings.menuStyle}_\n_${subtitle}_`;
+    return `${t.icon} *${CONFIG.BOT_NAME}*`;
 }
 
 function cmds(list) {
