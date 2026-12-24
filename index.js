@@ -16,6 +16,7 @@ import {
     downloadContentFromMessage,
     jidNormalizedUser,
     decryptPollVote,
+    prepareWAMessageMedia,
     proto,
 } from "@whiskeysockets/baileys";
 
@@ -660,9 +661,9 @@ function cmds(list) {
     return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
 }
 
-// ===================== BOX MENU (image + menu in one bubble) =====================
+// ===================== BOX MENU (backup if the table menu cannot be sent) =====================
 // A normal image message: WhatsApp shows it directly, without the "Download" security warning.
-async function sendTableMenu(sock, jid, userName) {
+async function sendBoxMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const header = [
         banner(`${settings.mode} mode · ${formatUptime(Date.now() - startTime)}`),
@@ -693,6 +694,150 @@ async function sendTableMenu(sock, jid, userName) {
         await sock.sendMessage(jid, { text: caption });
     }
     return true;
+}
+
+// ===================== TABLE MENU (rich response) =====================
+// The table menu can only show images hosted on WhatsApp's own servers,
+// so upload the menu image there (newsletter uploads are not encrypted).
+let menuImageCache = { url: "", at: 0 };
+async function getMenuImageUrl(sock) {
+    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) return menuImageCache.url;
+    try {
+        const media = await prepareWAMessageMedia(
+            { image: { url: CONFIG.MENU_IMAGE } },
+            { upload: sock.waUploadToServer, jid: "@newsletter" },
+        );
+        const img = media?.imageMessage;
+        const url = img?.url?.startsWith("https://")
+            ? img.url
+            : img?.directPath ? `https://mmg.whatsapp.net${img.directPath}` : "";
+        if (url) menuImageCache = { url, at: Date.now() };
+        return url;
+    } catch (err) {
+        console.log("[TABLE] Image upload failed:", err?.message || err);
+        return "";
+    }
+}
+
+// Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
+async function sendTableMenu(sock, jid, userName) {
+    const mb = (b) => Math.round(b / 1024 / 1024);
+    const header = [
+        `# ${CONFIG.BOT_NAME}`,
+        `_v7.5.17 · ${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
+        ``,
+        `**Owner:** ${CONFIG.OWNER_NAME}`,
+        `**User:** ${userName}`,
+        `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
+        `**Users:** ${knownUsers.size}`,
+    ].join("\n");
+    const groups = [
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
+        ["SETTINGS", ["settings", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SYSTEM", ["ping", "ping2"]],
+        ["MEDIA", ["play", "song", "mp3", "image"]],
+        ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
+        ["STATUS REPLY", ["send", "sent", "give"]],
+    ];
+
+    // never put an outside link here: WhatsApp then asks the user to "Download"
+    const url = await getMenuImageUrl(sock);
+    const image = { imagePreviewUrl: url, imageHighResUrl: url, sourceUrl: url };
+    const submessages = [
+        { messageType: 1, gridImageMetadata: { gridImageUrl: { imagePreviewUrl: url }, imageUrls: [image] } },
+        { messageType: 2, messageText: header },
+    ];
+    const primitives = [
+        {
+            media: { url, mime_type: "image/jpeg", width: 1024, height: 1024 },
+            imagine_type: "IMAGE",
+            status: { status: "READY" },
+            __typename: "GenAIImaginePrimitive",
+        },
+        { text: header, __typename: "GenAIMarkdownTextUXPrimitive" },
+    ];
+    for (const [title, list] of groups) {
+        const rows = [[title, "", ""]];
+        for (let i = 0; i < list.length; i += 3) {
+            rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
+        }
+        submessages.push({
+            messageType: 4,
+            tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) },
+        });
+        primitives.push({
+            rows: rows.map((cells, i) => ({ is_header: i === 0, cells })),
+            __typename: "GenATableUXPrimitive",
+        });
+    }
+    const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
+    submessages.push({ messageType: 2, messageText: footer });
+    primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
+
+    // upload failed: send the menu without an image
+    if (!url) {
+        submessages.shift();
+        primitives.shift();
+    }
+
+    const data = Buffer.from(JSON.stringify({
+        response_id: crypto.randomUUID(),
+        sections: primitives.map((primitive) => ({
+            view_model: { primitive, __typename: "GenAISingleLayoutViewModel" },
+        })),
+    }));
+    const content = {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        botForwardedMessage: {
+            message: {
+                richResponseMessage: {
+                    messageType: 1,
+                    submessages,
+                    unifiedResponse: { data },
+                    contextInfo: {
+                        isForwarded: true,
+                        forwardingScore: 1,
+                        forwardOrigin: 4,
+                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                    },
+                },
+            },
+        },
+    };
+
+    try {
+        // old Baileys versions silently drop unknown fields, so check before sending
+        const message = proto.Message.fromObject(content);
+        const check = proto.Message.decode(proto.Message.encode(message).finish());
+        if (!check.botForwardedMessage?.message?.richResponseMessage?.submessages?.length) {
+            console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
+            return sendBoxMenu(sock, jid, userName);
+        }
+        const id = await sock.relayMessage(jid, message, {});
+        // An immediate edit with the same content makes WhatsApp draw the image
+        // without the "Download" security warning.
+        try {
+            const edit = proto.Message.fromObject({
+                botForwardedMessage: {
+                    message: {
+                        protocolMessage: {
+                            key: { remoteJid: jid, fromMe: true, id },
+                            type: 14, // MESSAGE_EDIT
+                            editedMessage: content,
+                            timestampMs: Date.now(),
+                        },
+                    },
+                },
+            });
+            await sock.relayMessage(jid, edit, {});
+        } catch (err) {
+            console.log("[TABLE] Edit failed:", err?.message || err);
+        }
+        return true;
+    } catch (err) {
+        console.log("[TABLE] Send failed:", err?.message || err);
+        return sendBoxMenu(sock, jid, userName);
+    }
 }
 
 function buildMenu() {
