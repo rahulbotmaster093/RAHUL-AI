@@ -17,6 +17,7 @@ import {
     jidNormalizedUser,
     decryptPollVote,
     proto,
+    prepareWAMessageMedia,
 } from "@whiskeysockets/baileys";
 
 // ===================== CONFIG (RAHUL AI) =====================
@@ -661,6 +662,28 @@ function cmds(list) {
 }
 
 // ===================== TABLE MENU (rich response) =====================
+// The table menu can only show images hosted on WhatsApp's own servers,
+// so upload the menu image there (newsletter uploads are not encrypted).
+let menuImageCache = { url: "", at: 0 };
+async function getMenuImageUrl(sock) {
+    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) return menuImageCache.url;
+    try {
+        const media = await prepareWAMessageMedia(
+            { image: { url: CONFIG.MENU_IMAGE } },
+            { upload: sock.waUploadToServer, jid: "@newsletter" },
+        );
+        const img = media?.imageMessage;
+        const url = img?.url?.startsWith("https://")
+            ? img.url
+            : img?.directPath ? `https://mmg.whatsapp.net${img.directPath}` : "";
+        if (url) menuImageCache = { url, at: Date.now() };
+        return url;
+    } catch (err) {
+        console.log("[TABLE] Image upload failed:", err?.message || err);
+        return "";
+    }
+}
+
 // Unofficial WhatsApp format. Returns false if this Baileys version cannot send it.
 async function sendTableMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
@@ -682,7 +705,8 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const url = CONFIG.MENU_IMAGE;
+    // never put an outside link here: WhatsApp then asks the user to "Download"
+    const url = await getMenuImageUrl(sock);
     const image = { imagePreviewUrl: url, imageHighResUrl: url, sourceUrl: url };
     const submessages = [
         { messageType: 1, gridImageMetadata: { gridImageUrl: { imagePreviewUrl: url }, imageUrls: [image] } },
@@ -714,6 +738,12 @@ async function sendTableMenu(sock, jid, userName) {
     const footer = `Prefix: ${CONFIG.PREFIX}  ·  send/sent/give status la reply kara`;
     submessages.push({ messageType: 2, messageText: footer });
     primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
+
+    // upload failed: send the menu without an image
+    if (!url) {
+        submessages.shift();
+        primitives.shift();
+    }
 
     const data = Buffer.from(JSON.stringify({
         response_id: crypto.randomUUID(),
