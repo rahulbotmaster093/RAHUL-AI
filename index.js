@@ -24,6 +24,7 @@ import {
 const CONFIG = {
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
+    OWNER_NUMBER: "",
     PREFIX: ".",
     MENU_IMAGE: "https://sam-cdn.zone.id/files/9bbEXsGeGi.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
@@ -47,6 +48,10 @@ const DEFAULT_SETTINGS = {
     autobgm: false,
     noprefix: true,
     prefix: ".",
+    botName: CONFIG.BOT_NAME,
+    ownerName: CONFIG.OWNER_NAME,
+    ownerNumber: CONFIG.OWNER_NUMBER,
+    menuImage: CONFIG.MENU_IMAGE,
     menuStyle: 1,
     menuSize: "default",
     buttons: true,
@@ -71,9 +76,15 @@ function saveSettings(nextSettings) {
 }
 
 let settings = loadSettings();
-if (settings.prefix) {
-    CONFIG.PREFIX = String(settings.prefix);
+function syncConfigFromSettings() {
+    if (settings.prefix) CONFIG.PREFIX = String(settings.prefix);
+    if (settings.botName) CONFIG.BOT_NAME = String(settings.botName);
+    if (settings.ownerName) CONFIG.OWNER_NAME = String(settings.ownerName);
+    if (typeof settings.ownerNumber === "string") CONFIG.OWNER_NUMBER = settings.ownerNumber.trim();
+    if (settings.menuImage) CONFIG.MENU_IMAGE = String(settings.menuImage);
 }
+syncConfigFromSettings();
+
 const startTime = Date.now();
 const logger = pino({ level: "silent" });
 let isConnected = false;
@@ -200,6 +211,10 @@ function menuSections() {
             row("settings", "Settings panel"),
             row("setprefix", "Change prefix"),
             row("noprefix", "Toggle prefixless mode"),
+            row("setimg", "Change menu image"),
+            row("botname", "Change bot name"),
+            row("ownername", "Change owner name"),
+            row("setownernumber", "Set owner number"),
             ...TOGGLES.map(([key, label]) => ({
                 id: `toggle_${key}`,
                 title: `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`,
@@ -723,7 +738,7 @@ async function sendBoxMenu(sock, jid, userName) {
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
-        ["SETTINGS", ["settings", "setprefix", "noprefix", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
@@ -744,8 +759,8 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (rich response with outer image fix) =====================
-let menuImageCache = { srcUrl: "", url: "", previewDataUri: "", media: null, at: 0 };
+// ===================== TABLE MENU (rich response with uploaded media) =====================
+let menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
 
 async function fetchMenuImageBytes() {
     const res = await fetch(CONFIG.MENU_IMAGE);
@@ -753,22 +768,6 @@ async function fetchMenuImageBytes() {
     const body = Buffer.from(await res.arrayBuffer());
     if (!body.length) throw new Error("empty image buffer");
     return body;
-}
-
-async function uploadNewsletterImage(sock, body) {
-    const token = crypto.createHash("sha256").update(body).digest("base64url");
-    const conn = await sock.refreshMediaConn(false);
-    for (const { hostname } of conn.hosts) {
-        const up = await fetch(
-            `https://${hostname}/newsletter/newsletter-image/${token}?auth=${encodeURIComponent(conn.auth)}&token=${token}&server_thumb_gen=1`,
-            { method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: "https://web.whatsapp.com" }, body },
-        );
-        const json = await up.json().catch(() => ({}));
-        if (json.direct_path) return `https://mmg.whatsapp.net${json.direct_path}`;
-        if (json.url && json.url.startsWith("https://")) return json.url;
-        console.log("[TABLE] Upload refused by", hostname, up.status);
-    }
-    return "";
 }
 
 async function getMenuImageData(sock) {
@@ -798,32 +797,16 @@ async function getMenuImageData(sock) {
         console.log("[TABLE] Standard media prepare failed:", err?.message || err);
     }
 
-    let newsletterUrl = "";
-    if (body) {
-        try {
-            newsletterUrl = await uploadNewsletterImage(sock, body);
-        } catch (err) {
-            console.log("[TABLE] Direct upload failed:", err?.message || err);
-        }
-    }
-
-    const thumbBuf = preparedImg?.jpegThumbnail
-        ? Buffer.from(preparedImg.jpegThumbnail)
-        : null;
-    const previewDataUri = thumbBuf?.length
-        ? `data:image/jpeg;base64,${thumbBuf.toString("base64")}`
-        : "";
-
+    const directPath = preparedImg?.directPath || "";
     const url =
-        newsletterUrl ||
         preparedImg?.url ||
-        (preparedImg?.directPath ? `https://mmg.whatsapp.net${preparedImg.directPath}` : "") ||
+        (directPath ? `https://mmg.whatsapp.net${directPath}` : "") ||
         CONFIG.MENU_IMAGE;
 
     menuImageCache = {
         srcUrl: CONFIG.MENU_IMAGE,
         url,
-        previewDataUri,
+        directPath,
         media: preparedImg,
         at: Date.now(),
     };
@@ -843,16 +826,21 @@ async function sendTableMenu(sock, jid, userName) {
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
-        ["SETTINGS", ["settings", "setprefix", "noprefix", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
+        ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
         ["SYSTEM", ["ping", "ping2"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "mp3", "image", "tourl"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const { url, previewDataUri, media } = await getMenuImageData(sock);
-    const previewUrl = previewDataUri || url || CONFIG.MENU_IMAGE;
-    const highResUrl = url || CONFIG.MENU_IMAGE;
+    const { url, directPath, media } = await getMenuImageData(sock);
+    const hasUploadedMedia = Boolean(media?.mediaKey && (url || directPath));
+    if (!hasUploadedMedia) {
+        return sendBoxMenu(sock, jid, userName);
+    }
+
+    const highResUrl = url || `https://mmg.whatsapp.net${directPath}`;
+    const previewUrl = highResUrl;
     const image = {
         imagePreviewUrl: previewUrl,
         imageHighResUrl: highResUrl,
@@ -875,8 +863,8 @@ async function sendTableMenu(sock, jid, userName) {
                 mime_type: media?.mimetype || "image/jpeg",
                 width: media?.width || 1024,
                 height: media?.height || 1024,
-                ...(media?.directPath ? { direct_path: media.directPath } : {}),
-                ...(media?.mediaKey ? { media_key: Buffer.from(media.mediaKey).toString("base64") } : {}),
+                ...(directPath ? { direct_path: directPath } : {}),
+                media_key: Buffer.from(media.mediaKey).toString("base64"),
                 ...(media?.fileSha256 ? { file_sha256: Buffer.from(media.fileSha256).toString("base64") } : {}),
                 ...(media?.fileEncSha256 ? { file_enc_sha256: Buffer.from(media.fileEncSha256).toString("base64") } : {}),
             },
@@ -903,11 +891,6 @@ async function sendTableMenu(sock, jid, userName) {
     const footer = `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`;
     submessages.push({ messageType: 2, messageText: footer });
     primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
-
-    if (!url) {
-        submessages.shift();
-        primitives.shift();
-    }
 
     const data = Buffer.from(JSON.stringify({
         response_id: crypto.randomUUID(),
@@ -954,12 +937,13 @@ function buildMenu() {
         banner("Main Menu"),
         box("BOT INFO", [
             `👑 Owner : ${CONFIG.OWNER_NAME}`,
+            ...(CONFIG.OWNER_NUMBER ? [`📱 Owner No : ${CONFIG.OWNER_NUMBER}`] : []),
             `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "setprefix", "noprefix", "mode", "ping", "ping2"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "ping", "ping2"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "btnmode"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "mp3", "image", "tourl", "pair"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
@@ -977,6 +961,10 @@ function buildMenu2() {
             ["settings", "Live ON/OFF buttons"],
             ["setprefix <p>", "Change command prefix"],
             ["noprefix on|off", "Run without prefix"],
+            ["setimg <url|reply>", "Change menu image"],
+            ["botname <name>", "Change bot name"],
+            ["ownername <name>", "Change owner name"],
+            ["setownernumber <num>", "Set owner number"],
             ["ping / ping2", "Latency & RAM"],
             ["mode public|private", "Access mode"],
             ["btnmode on|off", "Buttons or numbers"],
@@ -1011,7 +999,7 @@ function buildMenu3(userName) {
             `👥 Users : ${knownUsers.size}`,
         ]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4"]),
-        box("SETTINGS", ["settings • setprefix • noprefix • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
+        box("SETTINGS", ["settings • setprefix • noprefix • setimg • botname • ownername • setownernumber • mode • btnmode", "autostatusview • alwaysonline", "autodl • autoreact • autobgm"]),
         box("SYSTEM", ["ping • ping2"]),
         box("SEARCH & TOOLS", ["play • song • music • video • image • tourl"]),
         box("EDIT", ["mp3"]),
@@ -1050,6 +1038,9 @@ function buildSettingsText() {
     return [
         banner("Live Settings"),
         box("STATUS", [
+            `🤖 Bot : *${CONFIG.BOT_NAME}*`,
+            `👑 Owner : *${CONFIG.OWNER_NAME}*`,
+            `📱 Owner No : *${CONFIG.OWNER_NUMBER || "Not set"}*`,
             `📶 Mode : *${settings.mode.toUpperCase()}*`,
             `🔤 Prefix : *${CONFIG.PREFIX}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
@@ -1265,7 +1256,7 @@ function startKeepAlive() {
 const KNOWN_COMMANDS = new Set([
     "connect", "menu", "menu2", "menu3", "menu4", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "mode",
-    "setprefix", "noprefix",
+    "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber",
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
     "play", "song", "music", "video", "image", "pair",
     "tourl", "upload", "geturl", "uguu",
@@ -1449,7 +1440,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (!hasPrefix && (!settings.noprefix || !KNOWN_COMMANDS.has(cmd))) continue;
 
             const botJid = normalizeJid(sock.user?.id || "");
-            const isOwner = msg.key.fromMe || senderJid === botJid || isExtra;
+            const senderDigits = senderJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+            const ownerDigits = String(CONFIG.OWNER_NUMBER || "").replace(/\D/g, "");
+            const isOwner = msg.key.fromMe || senderJid === botJid || isExtra || (ownerDigits && senderDigits === ownerDigits);
             if (settings.mode === "private" && !isOwner) return;
 
             const query = args.join(" ").trim();
@@ -1484,6 +1477,76 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     settings.noprefix = stateArg === "on";
                     saveSettings(settings);
                     await reply(`✅ No-prefix mode is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+
+                case "setimg": {
+                    const directUrl = extractFirstUrl(query);
+                    if (directUrl) {
+                        settings.menuImage = directUrl;
+                        saveSettings(settings);
+                        syncConfigFromSettings();
+                        menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
+                        await reply(`✅ Menu image updated to:\n${directUrl}`);
+                        break;
+                    }
+                    const media = await downloadQuotedOrCurrentBuffer(msg);
+                    if (!media?.buffer) {
+                        return reply(`Usage: ${CONFIG.PREFIX}setimg <image_url> (or reply to an image with ${CONFIG.PREFIX}setimg)`);
+                    }
+                    try {
+                        const res = await fetch("https://sam-cdn.zone.id/upload", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/octet-stream" },
+                            body: media.buffer,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        const uploadUrl = typeof data.upload === "string" ? data.upload : data.upload?.url;
+                        if (!res.ok || !data?.success || !uploadUrl) {
+                            throw new Error(data?.error || data?.message || `Upload failed (${res.status})`);
+                        }
+                        settings.menuImage = uploadUrl;
+                        saveSettings(settings);
+                        syncConfigFromSettings();
+                        menuImageCache = { srcUrl: "", url: "", directPath: "", media: null, at: 0 };
+                        await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
+                    } catch (err) {
+                        await reply(`❌ setimg failed: ${err?.message || "error"}`);
+                    }
+                    break;
+                }
+
+                case "botname": {
+                    if (!query) {
+                        return reply(`Usage: ${CONFIG.PREFIX}botname <new_bot_name>`);
+                    }
+                    settings.botName = query;
+                    saveSettings(settings);
+                    syncConfigFromSettings();
+                    await reply(`✅ Bot name updated to *${CONFIG.BOT_NAME}*`);
+                    break;
+                }
+
+                case "ownername": {
+                    if (!query) {
+                        return reply(`Usage: ${CONFIG.PREFIX}ownername <new_owner_name>`);
+                    }
+                    settings.ownerName = query;
+                    saveSettings(settings);
+                    syncConfigFromSettings();
+                    await reply(`✅ Owner name updated to *${CONFIG.OWNER_NAME}*`);
+                    break;
+                }
+
+                case "setownernumber": {
+                    const digits = query.replace(/\D/g, "");
+                    if (!digits || digits.length < 7) {
+                        return reply(`Usage: ${CONFIG.PREFIX}setownernumber 919356730236`);
+                    }
+                    settings.ownerNumber = digits;
+                    saveSettings(settings);
+                    syncConfigFromSettings();
+                    await reply(`✅ Owner number updated to *${CONFIG.OWNER_NUMBER}*`);
                     break;
                 }
 
