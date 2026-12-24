@@ -6,7 +6,7 @@
 
 <br><br>
 
-<img src="https://sam-cdn.zone.id/files/auK2ZZqdOB.jpg" alt="RAHUL AI MINI Banner" width="85%" />
+<img src="https://sam-cdn.zone.id/files/Qs4Mj8PgQf.jpg" alt="RAHUL AI MINI Banner" width="85%" />
 
 <br><br>
 
