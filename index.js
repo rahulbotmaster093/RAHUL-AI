@@ -700,8 +700,40 @@ async function sendBoxMenu(sock, jid, userName) {
 // The table menu can only show images hosted on WhatsApp's own servers,
 // so upload the menu image there (newsletter uploads are not encrypted).
 let menuImageCache = { url: "", at: 0 };
+
+// Baileys' own newsletter upload can land on a path WhatsApp will not display,
+// so upload to the newsletter media path directly.
+async function uploadNewsletterImage(sock) {
+    const res = await fetch(CONFIG.MENU_IMAGE);
+    if (!res.ok) throw new Error(`image link HTTP ${res.status}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    const token = crypto.createHash("sha256").update(body).digest("base64url");
+    const conn = await sock.refreshMediaConn(false);
+    for (const { hostname } of conn.hosts) {
+        const up = await fetch(
+            `https://${hostname}/newsletter/newsletter-image/${token}?auth=${encodeURIComponent(conn.auth)}&token=${token}&server_thumb_gen=1`,
+            { method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: "https://web.whatsapp.com" }, body },
+        );
+        const json = await up.json().catch(() => ({}));
+        if (json.direct_path) return `https://mmg.whatsapp.net${json.direct_path}`;
+        if (json.url) return json.url;
+        console.log("[TABLE] Upload refused by", hostname, up.status);
+    }
+    return "";
+}
+
 async function getMenuImageUrl(sock) {
     if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) return menuImageCache.url;
+    try {
+        const direct = await uploadNewsletterImage(sock);
+        if (direct) {
+            console.log("[TABLE] Image path:", new URL(direct).pathname.slice(0, 4));
+            menuImageCache = { url: direct, at: Date.now() };
+            return direct;
+        }
+    } catch (err) {
+        console.log("[TABLE] Direct upload failed:", err?.message || err);
+    }
     try {
         const media = await prepareWAMessageMedia(
             { image: { url: CONFIG.MENU_IMAGE } },
@@ -724,7 +756,7 @@ async function sendTableMenu(sock, jid, userName) {
     const mb = (b) => Math.round(b / 1024 / 1024);
     const header = [
         `# ${CONFIG.BOT_NAME}`,
-        `_v7.5.17 · ${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
+        `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
         ``,
         `**Owner:** ${CONFIG.OWNER_NAME}`,
         `**User:** ${userName}`,
