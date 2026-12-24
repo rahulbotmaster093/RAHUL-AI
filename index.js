@@ -203,7 +203,7 @@ function menuButtons(page = 1) {
         4: [
             cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("ping3", "🚀"), cmd("alive", "💚"),
             cmd("theme", "🎨"), cmd("menustyle", "📐"), cmd("tts", "🗣️"), cmd("calc", "🧮"), cmd("qr", "🔳"),
-            cmd("short", "🔗"), cmd("quote", "💬"), cmd("stats", "📊"),
+            cmd("short", "🔗"), cmd("quote", "💬"), cmd("stats", "📊"), cmd("dice", "🎲"), cmd("coin", "🪙"),
             cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
         ],
     };
@@ -282,6 +282,11 @@ function menuSections() {
             row("mp3", "Video to MP3"), row("image", "AI image"), row("logo", "AI logo maker"),
             row("tourl", "Upload media to URL"), row("tts", "Text to speech"), row("calc", "Calculator"),
             row("qr", "QR generator"), row("short", "URL shortener"), row("quote", "Random quote"),
+            row("dice", "Roll dice"), row("coin", "Flip coin"), row("fact", "Random fact"),
+            row("joke", "Random joke"), row("time", "Current time"), row("base64", "Encode/decode base64"),
+            row("hash", "SHA256 hash"), row("uuid", "Generate UUID"), row("reverse", "Reverse text"),
+            row("translate", "Translate text"), row("password", "Random password"), row("bmi", "BMI calculator"),
+            row("age", "Age calculator"), row("emojimix", "Emoji combo"),
             row("stats", "Bot stats"), row("pair", "Pairing code"), row("creact", "Channel react"),
             row("update", "GitHub update"), row("restart", "Restart bot"),
         ] },
@@ -570,7 +575,7 @@ function transcodeToCleanMp3(inputBuffer) {
             if (code === 0 && fs.existsSync(tmpOut)) {
                 const buf = fs.readFileSync(tmpOut);
                 try { fs.unlinkSync(tmpOut); } catch {}
-                resolve(isValidAudioBuffer(buf) ? buf : null);
+                resolve(isValidAudioBuffer(buf, 1024) ? buf : null);
             } else {
                 try { fs.unlinkSync(tmpOut); } catch {}
                 resolve(null);
@@ -579,8 +584,8 @@ function transcodeToCleanMp3(inputBuffer) {
     });
 }
 
-function isValidAudioBuffer(buf) {
-    if (!Buffer.isBuffer(buf) || buf.length < 8192) return false;
+function isValidAudioBuffer(buf, minBytes = 8192) {
+    if (!Buffer.isBuffer(buf) || buf.length < minBytes) return false;
     const headStr = buf.subarray(0, 64).toString("utf8").trim().toLowerCase();
     if (headStr.startsWith("<!doctype") || headStr.startsWith("<html") || headStr.startsWith("{") || headStr.startsWith("[")) return false;
     const isMp3 = buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
@@ -590,6 +595,38 @@ function isValidAudioBuffer(buf) {
     const isMp4 = buf.subarray(4, 8).toString("ascii") === "ftyp";
     const isWebm = buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
     return isMp3 || isOgg || isWav || isFlac || isMp4 || isWebm;
+}
+
+function isValidMediaBuffer(buf, minBytes = 16384) {
+    if (!Buffer.isBuffer(buf) || buf.length < minBytes) return false;
+    const headStr = buf.subarray(0, 128).toString("utf8").trim().toLowerCase();
+    if (headStr.startsWith("<!doctype") || headStr.startsWith("<html") || headStr.startsWith("{") || headStr.startsWith("[")) return false;
+    return isValidAudioBuffer(buf, minBytes) || buf.length >= 65536;
+}
+
+async function fetchTtsAudioBuffer(text) {
+    const cleanText = String(text || "").trim().slice(0, 200);
+    const urls = [
+        `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(cleanText)}&tl=en&client=tw-ob`,
+        `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(cleanText)}&tl=hi&client=tw-ob`,
+        `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodeURIComponent(cleanText)}`,
+    ];
+    for (const u of urls) {
+        try {
+            const res = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://translate.google.com/" } });
+            if (!res.ok) continue;
+            const ct = (res.headers.get("content-type") || "").toLowerCase();
+            if (ct.includes("text/html") || ct.includes("application/json")) continue;
+            const raw = Buffer.from(await res.arrayBuffer());
+            if (!isValidAudioBuffer(raw, 1024)) continue;
+            const cleanMp3 = await transcodeToCleanMp3(raw);
+            if (cleanMp3) return cleanMp3;
+            if (ct.includes("audio") || raw.subarray(0, 3).toString("ascii") === "ID3" || (raw[0] === 0xff && (raw[1] & 0xe0) === 0xe0)) {
+                return raw;
+            }
+        } catch {}
+    }
+    return null;
 }
 
 async function markStatusViewed(sock, msg) {
@@ -830,8 +867,8 @@ async function sendBoxMenu(sock, jid, userName) {
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
-        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "creact", "update", "restart"]],
+        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -847,8 +884,8 @@ async function sendTableMenu(sock, jid, userName) {
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
-        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats"]],
-        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "creact", "update", "restart"]],
+        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
+        ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -893,8 +930,8 @@ function buildMenu() {
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "owner", "jid", "broadcast"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "creact", "pair", "update", "restart"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -911,7 +948,7 @@ function buildMenu2() {
             ["alive", "Alive status + image"], ["theme <default|1-100|random|list>", "Switch themes"],
             ["menustyle", "Menu layout"], ["settings", "Live ON/OFF toggles"],
             ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
-            ["ping / ping2 / ping3 / stats / uptime / sysinfo", "Diagnostics"],
+            ["ping / ping2 / ping3 / stats / uptime / sysinfo / time", "Diagnostics"],
             ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
         ]),
         guide("MEDIA & NEW TOOLS", [
@@ -919,7 +956,8 @@ function buildMenu2() {
             ["yts2 <q>", "YouTube search"], ["ytmp3 / ytmp4 <url>", "YT audio/video DL"],
             ["insta / fb <url>", "Insta/FB DL"], ["tourl", "Media -> URL"],
             ["mp3", "Video -> MP3"], ["image / logo", "AI image & logo"],
-            ["tts / calc / qr / short / quote", "Extra utilities"],
+            ["tts / calc / qr / short / quote / dice / coin / fact / joke", "Extra utilities"],
+            ["base64 / hash / uuid / reverse / translate / password / bmi / age / emojimix", "Text & dev tools"],
         ]),
     ].join("\n\n");
 }
@@ -932,7 +970,7 @@ function buildMenu3(userName) {
         box("DASHBOARD", [`🙋 User : ${userName}`, `👑 Owner : ${CONFIG.OWNER_NAME}`, `🎨 Theme : ${t.name} (#${t.id}/100)`, `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`, `👥 Users : ${knownUsers.size}`]),
         box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle"]),
         box("MEDIA & DL", ["play • song • music • video • yts2 • ytmp3 • ytmp4 • insta • fb • mp3 • tourl"]),
-        box("NEW TOOLS", ["tts • calc • qr • short • quote • stats • image • logo • creact"]),
+        box("NEW TOOLS", ["tts • calc • qr • short • quote • dice • coin • fact • joke • base64 • hash • uuid • reverse • translate • password • bmi • age • emojimix • stats • image • logo • creact"]),
     ].join("\n\n");
 }
 
@@ -974,7 +1012,7 @@ function extractFirstUrl(text = "") {
 }
 
 function findStreamUrlDeep(node, keys, depth = 0) {
-    if (!node || depth > 5) return "";
+    if (!node || depth > 6) return "";
     if (typeof node === "string") {
         if (!/^https?:\/\//i.test(node)) return "";
         if (/youtube\.com\/watch|youtu\.be\//i.test(node)) return "";
@@ -996,7 +1034,7 @@ function findStreamUrlDeep(node, keys, depth = 0) {
 }
 
 async function fetchMediaFromUrl(url, mode = "auto") {
-    const customApis = [process.env.AUTODL_API, process.env.YT_DL_API].filter(Boolean);
+    const customApis = [process.env.AUTODL_API, process.env.YT_DL_API, process.env.AUDIO_DL_API].filter(Boolean);
     for (const api of customApis) {
         try {
             const ep = api.includes("{url}") ? api.replace("{url}", encodeURIComponent(url)) : api;
@@ -1011,43 +1049,47 @@ async function fetchMediaFromUrl(url, mode = "auto") {
             const json = await res.json().catch(() => null);
             const mediaUrl = findStreamUrlDeep(json, ["audio_url", "video_url", "download_url", "url", "link"]);
             if (!mediaUrl) continue;
-            const dl = await fetch(mediaUrl);
+            const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url } });
             if (!dl.ok) continue;
             const buf = Buffer.from(await dl.arrayBuffer());
-            if (isValidAudioBuffer(buf)) return { buffer: buf, url: mediaUrl };
+            if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
         } catch {}
     }
 
-    // Cobalt v1/v2 fallback
-    for (const body of [
-        { url, videoQuality: "720", downloadMode: mode === "audio" ? "audio" : "auto", audioFormat: "mp3" },
-        { url, vQuality: "720", isAudioOnly: mode === "audio" },
-    ]) {
-        try {
-            const res = await fetch("https://api.cobalt.tools/", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: JSON.stringify(body),
-            });
-            if (!res.ok) continue;
-            const data = await res.json().catch(() => null);
-            const mediaUrl = data?.url || data?.picker?.[0]?.url;
-            if (!mediaUrl) continue;
-            const dl = await fetch(mediaUrl);
-            if (!dl.ok) continue;
-            const buf = Buffer.from(await dl.arrayBuffer());
-            if (isValidAudioBuffer(buf)) return { buffer: buf, url: mediaUrl };
-        } catch {}
+    const cobaltEndpoints = [
+        "https://api.cobalt.tools/api/json",
+        "https://api.cobalt.tools/",
+    ];
+    for (const ep of cobaltEndpoints) {
+        for (const body of [
+            { url, videoQuality: "720", downloadMode: mode === "audio" ? "audio" : "auto", audioFormat: "mp3" },
+            { url, vQuality: "720", isAudioOnly: mode === "audio" },
+        ]) {
+            try {
+                const res = await fetch(ep, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Accept: "application/json" },
+                    body: JSON.stringify(body),
+                });
+                if (!res.ok) continue;
+                const data = await res.json().catch(() => null);
+                const mediaUrl = data?.url || data?.picker?.[0]?.url;
+                if (!mediaUrl) continue;
+                const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url } });
+                if (!dl.ok) continue;
+                const buf = Buffer.from(await dl.arrayBuffer());
+                if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
+            } catch {}
+        }
     }
 
-    // yt-dlp fallback (if installed on server)
     if (mode === "audio") {
         const tmpMp3 = path.join(os.tmpdir(), `rahul-yt-${Date.now()}.mp3`);
         const ok = await runCmd("yt-dlp", ["-x", "--audio-format", "mp3", "-o", tmpMp3, url], 60000);
         if (ok && fs.existsSync(tmpMp3)) {
             const buf = fs.readFileSync(tmpMp3);
             try { fs.unlinkSync(tmpMp3); } catch {}
-            if (isValidAudioBuffer(buf)) return { buffer: buf, isAudio: true };
+            if (isValidAudioBuffer(buf, 1024)) return { buffer: buf, isAudio: true };
         }
     } else {
         const tmpMp4 = path.join(os.tmpdir(), `rahul-yt-${Date.now()}.mp4`);
@@ -1055,29 +1097,35 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         if (ok && fs.existsSync(tmpMp4)) {
             const buf = fs.readFileSync(tmpMp4);
             try { fs.unlinkSync(tmpMp4); } catch {}
-            if (isValidAudioBuffer(buf)) return { buffer: buf, isAudio: false };
+            if (isValidMediaBuffer(buf)) return { buffer: buf, isAudio: false };
         }
     }
     return null;
 }
 
-async function runAutoDl(sock, remoteJid, msg, url) {
+async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     const key = `${remoteJid}:${url}`;
     const prev = autoDlDedupe.get(key) || 0;
-    if (Date.now() - prev < 20000) return;
+    if (Date.now() - prev < 12000) return;
     autoDlDedupe.set(key, Date.now());
 
     const media = await fetchMediaFromUrl(url, "auto");
-    if (!media?.buffer) return;
-
-    if (media.isAudio) {
-        await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+    if (!media?.buffer) {
+        if (notifyOnFail) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL: Media fetch jhala nahi (private/login-protected link asel tar public link try kara)." }, { quoted: msg }).catch(() => {});
+        }
         return;
     }
 
-    await sock.sendMessage(remoteJid, { video: media.buffer, caption: `📥 *${CONFIG.BOT_NAME}* AutoDL` }, { quoted: msg });
+    if (media.isAudio) {
+        const clean = (await transcodeToCleanMp3(media.buffer)) || media.buffer;
+        await sock.sendMessage(remoteJid, { audio: clean, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+        return;
+    }
+
+    await sock.sendMessage(remoteJid, { video: media.buffer, mimetype: "video/mp4", caption: `📥 *${CONFIG.BOT_NAME}* AutoDL` }, { quoted: msg });
     const mp3Buf = await convertVideoToMp3(media.buffer);
-    if (mp3Buf && isValidAudioBuffer(mp3Buf)) {
+    if (mp3Buf && isValidAudioBuffer(mp3Buf, 1024)) {
         await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
     }
 }
@@ -1159,8 +1207,8 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     if (kind === "video") {
         const videoUrl = findStreamUrlDeep(first, ["video_url", "videoUrl", "download_url", "url", "stream"]);
         const videoMedia = videoUrl ? { buffer: Buffer.from(await (await fetch(videoUrl)).arrayBuffer()) } : await fetchMediaFromUrl(watchUrl, "video");
-        if (videoMedia?.buffer && isValidAudioBuffer(videoMedia.buffer)) {
-            await sock.sendMessage(remoteJid, { video: videoMedia.buffer, caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
+        if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
+            await sock.sendMessage(remoteJid, { video: videoMedia.buffer, mimetype: "video/mp4", caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
             return;
         }
     } else {
@@ -1217,6 +1265,8 @@ const KNOWN_COMMANDS = new Set([
     "play", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "insta", "fb",
     "image", "logo", "pair", "tourl", "upload", "geturl", "uguu",
     "tts", "calc", "qr", "short", "quote", "q", "stats",
+    "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
+    "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
 ]);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
@@ -1337,9 +1387,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
 
-            // Strict NoPrefix enforcement:
-            // - When noprefix=true: prefixed commands (like ".ping") are ignored (except poll taps / buttonMap)
-            // - When noprefix=false: unprefixed commands are ignored
             if (settings.noprefix) {
                 if (hasPrefix && !isTap && !buttonMap[rawBody]) continue;
             } else {
@@ -1349,7 +1396,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
                 if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
-                    await runAutoDl(sock, remoteJid, msg, url).catch(() => {});
+                    await runAutoDl(sock, remoteJid, msg, url, false).catch(() => {});
                     continue;
                 }
             }
@@ -1496,6 +1543,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`📊 *${CONFIG.BOT_NAME} STATS*\n• Users: ${knownUsers.size}\n• Extra Sessions: ${extraSockets.size}\n• RSS: ${mb(process.memoryUsage().rss)} MB\n• Uptime: ${formatUptime(Date.now() - startTime)}`);
                     break;
                 }
+                case "time": {
+                    await reply(`🕒 *Time:* ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`);
+                    break;
+                }
                 case "owner": { await reply(`👑 *Owner:* ${CONFIG.OWNER_NAME}\n📱 *Number:* ${CONFIG.OWNER_NUMBER || "Not set"}\n🤖 *Bot:* ${CONFIG.BOT_NAME}`); break; }
                 case "jid": { await reply(`🆔 *Chat JID:* \`${remoteJid}\`\n👤 *Sender:* \`${senderJid}\``); break; }
                 case "broadcast": {
@@ -1640,7 +1691,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: ${cmd} <url>`);
                     await reply(`📥 Downloading ${cmd.toUpperCase()}...`);
-                    await runAutoDl(sock, remoteJid, msg, url);
+                    await runAutoDl(sock, remoteJid, msg, url, true);
                     break;
                 }
                 case "image": {
@@ -1667,12 +1718,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "tts": {
                     if (!query) return reply(`Usage: tts <text>`);
-                    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(query.slice(0, 200))}&tl=hi&client=tw-ob`;
-                    try {
-                        const res = await fetch(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
-                        const buf = Buffer.from(await res.arrayBuffer());
-                        await sock.sendMessage(remoteJid, { audio: buf, mimetype: "audio/mpeg", ptt: true }, { quoted: msg });
-                    } catch { await reply("❌ TTS failed."); }
+                    const buf = await fetchTtsAudioBuffer(query);
+                    if (!buf) return reply("❌ TTS audio generate jhala nahi.");
+                    await sock.sendMessage(remoteJid, { audio: buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
                     break;
                 }
                 case "calc": {
@@ -1709,6 +1757,85 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         "Small progress each day adds up to big results.",
                     ];
                     await reply(`💬 *${quotes[Math.floor(Math.random() * quotes.length)]}*`);
+                    break;
+                }
+                case "dice": { await reply(`🎲 Rolled: *${Math.floor(Math.random() * 6) + 1}*`); break; }
+                case "coin": { await reply(`🪙 Flipped: *${Math.random() < 0.5 ? "Heads" : "Tails"}*`); break; }
+                case "fact": {
+                    const facts = ["Honey never spoils.", "Octopuses have three hearts.", "Bananas are berries, strawberries are not."];
+                    await reply(`💡 *Fact:* ${facts[Math.floor(Math.random() * facts.length)]}`);
+                    break;
+                }
+                case "joke": {
+                    const jokes = ["Why do programmers prefer dark mode? Because light attracts bugs.", "I told my computer I needed a break, and it froze."];
+                    await reply(`😂 *Joke:* ${jokes[Math.floor(Math.random() * jokes.length)]}`);
+                    break;
+                }
+                case "base64": {
+                    if (!query) return reply("Usage: base64 encode|decode <text>");
+                    const [mode, ...rest] = query.split(/\s+/);
+                    const text = rest.join(" ");
+                    if (!text) return reply("Usage: base64 encode|decode <text>");
+                    if (mode?.toLowerCase() === "decode") await reply(Buffer.from(text, "base64").toString("utf8"));
+                    else await reply(Buffer.from(text, "utf8").toString("base64"));
+                    break;
+                }
+                case "hash": {
+                    if (!query) return reply("Usage: hash <text>");
+                    await reply(`🔐 SHA256: \`${crypto.createHash("sha256").update(query).digest("hex")}\``);
+                    break;
+                }
+                case "uuid": { await reply(`🆔 \`${crypto.randomUUID()}\``); break; }
+                case "reverse": {
+                    if (!query) return reply("Usage: reverse <text>");
+                    await reply(query.split("").reverse().join(""));
+                    break;
+                }
+                case "translate":
+                case "tr": {
+                    const targetLang = (args[0] || "").toLowerCase();
+                    const text = args.slice(1).join(" ").trim();
+                    if (!targetLang || !text) return reply("Usage: translate <lang> <text> (e.g. translate mr hello)");
+                    try {
+                        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=auto|${encodeURIComponent(targetLang)}`);
+                        const j = await r.json();
+                        const out = j?.responseData?.translatedText || "";
+                        await reply(out ? `🌐 *Translated (${targetLang}):* ${out}` : "❌ Translation failed.");
+                    } catch { await reply("❌ Translation error."); }
+                    break;
+                }
+                case "password":
+                case "pass": {
+                    const len = Math.max(6, Math.min(32, Number(args[0]) || 12));
+                    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*";
+                    const bytes = crypto.randomBytes(len);
+                    let pass = "";
+                    for (let i = 0; i < len; i++) pass += chars[bytes[i] % chars.length];
+                    await reply(`🔑 *Password:* \`${pass}\``);
+                    break;
+                }
+                case "bmi": {
+                    const kg = Number(args[0]); const cm = Number(args[1]);
+                    if (!kg || !cm) return reply("Usage: bmi <kg> <cm> (e.g. bmi 70 175)");
+                    const m = cm / 100;
+                    const bmi = (kg / (m * m)).toFixed(1);
+                    await reply(`⚖️ *BMI:* *${bmi}*`);
+                    break;
+                }
+                case "age": {
+                    const dob = new Date(args[0] || "");
+                    if (Number.isNaN(dob.getTime())) return reply("Usage: age YYYY-MM-DD");
+                    const now = new Date();
+                    let years = now.getFullYear() - dob.getFullYear();
+                    const m = now.getMonth() - dob.getMonth();
+                    if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) years--;
+                    await reply(`🎂 *Age:* *${years}* years`);
+                    break;
+                }
+                case "emojimix": {
+                    const parts = query.split(/\s+/);
+                    if (parts.length < 2) return reply("Usage: emojimix 😂 🔥");
+                    await reply(`✨ *Emoji Mix:* ${parts[0]} + ${parts[1]} = 🎭`);
                     break;
                 }
                 default:
