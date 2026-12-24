@@ -973,18 +973,14 @@ async function sendTableMenu(sock, jid, userName) {
 }
 
 function buildMenu() {
-    const t = getActiveTheme();
     return [
         banner("Main Menu"),
         box("BOT INFO", [
             `👑 Owner : ${CONFIG.OWNER_NAME}`,
             ...(CONFIG.OWNER_NUMBER ? [`📱 Owner No : ${CONFIG.OWNER_NUMBER}`] : []),
-            `🎨 Theme : ${t.name} (#${t.id}/100)`,
-            `📐 Style : ${settings.menuStyle} (AutoMenu: ${settings.automenu ? "ON" : "OFF"})`,
             `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
-            `🔗 Sessions : ${extraSockets.size}`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "logo", "tourl", "creact", "pair", "update", "restart"])),
