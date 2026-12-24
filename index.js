@@ -189,7 +189,6 @@ function menuButtons(page = 1) {
     const p = CONFIG.PREFIX;
     const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${p}${c}` });
     const back = { id: `${p}menu`, text: "🏠 Main Menu" };
-    const flag = (k) => (settings[k] ? "ON ✅" : "OFF ❌");
     const pages = {
         1: [
             { id: `${p}menu2`, text: "🎵 Media Commands" },
@@ -205,8 +204,8 @@ function menuButtons(page = 1) {
             back,
         ],
         3: [
-            ...TOGGLES.slice(0, 6).map(([key]) => ({ id: `toggle_${key}`, text: `${p}${key} ${flag(key)}` })),
-            cmd("mode public", "🌍"), cmd("mode private", "🔒"), cmd("btnmode off", "🔢"), back,
+            cmd("settings", "⚙️"), cmd("mode public", "🌍"), cmd("mode private", "🔒"),
+            cmd("btnmode on", "🔘"), cmd("btnmode off", "🔢"), back,
         ],
         4: [
             cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("ping3", "🚀"), cmd("alive", "💚"),
@@ -275,21 +274,15 @@ function menuSections() {
             row("menu4", "Tap menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
             row("alive", "Bot alive status"), row("theme", "100 menu themes"), row("menustyle", "Menu layout style"),
         ] },
-        { title: "SETTINGS (tap = ON/OFF)", rows: [
-            row("settings", "Settings panel"),
+        { title: "SETTINGS", rows: [
+            row("settings", "Settings panel (ON/OFF toggles)"),
             row("setprefix", "Change prefix"),
-            row("noprefix", "Toggle prefixless mode"),
             row("setimg", "Change menu image"),
             row("setaliveimg", "Change alive image"),
             row("setping", "Change ping style"),
             row("botname", "Change bot name"),
             row("ownername", "Change owner name"),
             row("setownernumber", "Set owner number"),
-            ...TOGGLES.map(([key, label]) => ({
-                id: `toggle_${key}`,
-                title: `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`,
-                description: `Tap: ${settings[key] ? "OFF" : "ON"} kara`,
-            })),
             row("mode public", "Sarvansathi"), row("mode private", "Fakt owner"),
             row("btnmode on", "Buttons chalu"), row("btnmode off", "Buttons band, number menu"),
         ] },
@@ -334,8 +327,8 @@ const buttonJs = {
         }
         const foot = footer || `${CONFIG.BOT_NAME} • ${CONFIG.OWNER_NAME}`;
         const options = list
-                ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
-                : buttons;
+            ? menuSections().flatMap((sec) => sec.rows.map((r) => ({ id: r.id, text: r.title })))
+            : buttons;
         const numbered = options.length
             ? `${text}\n\n*Ya message la reply karun number pathva:*\n${options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}\n\n_${foot}_`
             : `${text}\n\n_${foot}_`;
@@ -880,8 +873,8 @@ async function sendBoxMenu(sock, jid, userName) {
         `👥 *Users:* ${knownUsers.size}`,
     ].join("\n");
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "automenu"]],
-        ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv"]],
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
+        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
@@ -914,8 +907,8 @@ async function sendTableMenu(sock, jid, userName) {
     }
     const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "automenu"]],
-        ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv"]],
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
+        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
@@ -993,8 +986,7 @@ function buildMenu() {
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "automenu", "settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
-        box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv", "btnmode"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
@@ -1013,10 +1005,8 @@ function buildMenu2() {
             ["alive", "Alive status + image"],
             ["theme <1-100|random|list>", "Switch 100 themes"],
             ["menustyle <big|small|image|text|compact|card>", "Menu layout"],
-            ["automenu on|off", "Auto rotate menu style & theme"],
-            ["settings", "Live ON/OFF buttons"],
+            ["settings", "Live ON/OFF toggles panel"],
             ["setprefix <p>", "Change command prefix"],
-            ["noprefix on|off", "Run without prefix"],
             ["setimg / setaliveimg", "Change menu/alive image"],
             ["setping <fmt>", "Change ping style"],
             ["ping / ping2 / ping3", "Latency & diagnostics"],
@@ -1024,15 +1014,6 @@ function buildMenu2() {
             ["broadcast <msg>", "Owner broadcast"],
             ["update / restart", "GitHub update & restart"],
             ["creact <link> [emoji]", "Channel react"],
-        ]),
-        guide("AUTOMATION", [
-            ["autostatusview on|off", "Auto view"],
-            ["alwaysonline on|off", "Keep online"],
-            ["autodl on|off", "Chat downloader"],
-            ["autoreact on|off", "Auto reactions"],
-            ["autobgm on|off", "Auto BGM"],
-            ["chatbot on|off", "Gemini AI chatbot"],
-            ["autovv on|off", "Auto view-once saver"],
         ]),
         guide("MEDIA, TOOLS & CONNECT", [
             ["play / song / music <q>", "Audio/song search & download (yts2)"],
@@ -1060,8 +1041,8 @@ function buildMenu3(userName) {
             `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
             `👥 Users : ${knownUsers.size}`,
         ]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle • automenu"]),
-        box("SETTINGS", ["settings • setprefix • noprefix • setimg • setaliveimg • setping • botname • ownername • setownernumber • mode • btnmode", "autostatusview • alwaysonline • autodl • autoreact • autobgm • chatbot • autovv"]),
+        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle"]),
+        box("SETTINGS", ["settings • setprefix • setimg • setaliveimg • setping • botname • ownername • setownernumber • mode • btnmode"]),
         box("SYSTEM", ["ping • ping2 • ping3 • uptime • sysinfo • owner • jid • broadcast • update • restart"]),
         box("SEARCH & TOOLS", ["play • song • music • video • yts2 • image • tourl • creact"]),
         box("EDIT", ["mp3"]),
