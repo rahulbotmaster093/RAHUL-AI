@@ -744,8 +744,8 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// ===================== TABLE MENU (rich response with image box fix) =====================
-let menuImageCache = { url: "", thumbBase64: "", at: 0 };
+// ===================== TABLE MENU (rich response with outer image fix) =====================
+let menuImageCache = { srcUrl: "", url: "", media: null, at: 0 };
 
 async function fetchMenuImageBytes() {
     const res = await fetch(CONFIG.MENU_IMAGE);
@@ -772,48 +772,55 @@ async function uploadNewsletterImage(sock, body) {
 }
 
 async function getMenuImageData(sock) {
-    if (menuImageCache.url && Date.now() - menuImageCache.at < 60 * 60 * 1000) {
+    if (
+        menuImageCache.srcUrl === CONFIG.MENU_IMAGE &&
+        menuImageCache.url &&
+        Date.now() - menuImageCache.at < 60 * 60 * 1000
+    ) {
         return menuImageCache;
     }
+
     let body = null;
     try {
         body = await fetchMenuImageBytes();
     } catch (err) {
         console.log("[TABLE] Image fetch failed:", err?.message || err);
     }
-    const thumbBase64 = body ? body.toString("base64") : "";
 
+    // Standard encrypted WhatsApp media upload (outer preview card uses this)
+    let preparedImg = null;
+    try {
+        const prepared = await prepareWAMessageMedia(
+            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
+            { upload: sock.waUploadToServer },
+        );
+        preparedImg = prepared?.imageMessage || null;
+    } catch (err) {
+        console.log("[TABLE] Standard media prepare failed:", err?.message || err);
+    }
+
+    let newsletterUrl = "";
     if (body) {
         try {
-            const direct = await uploadNewsletterImage(sock, body);
-            if (direct) {
-                menuImageCache = { url: direct, thumbBase64, at: Date.now() };
-                return menuImageCache;
-            }
+            newsletterUrl = await uploadNewsletterImage(sock, body);
         } catch (err) {
             console.log("[TABLE] Direct upload failed:", err?.message || err);
         }
     }
 
-    try {
-        const media = await prepareWAMessageMedia(
-            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
-            { upload: sock.waUploadToServer, jid: "@newsletter" },
-        );
-        const img = media?.imageMessage;
-        const url = img?.url?.startsWith("https://")
-            ? img.url
-            : img?.directPath ? `https://mmg.whatsapp.net${img.directPath}` : "";
-        const jpegThumb = img?.jpegThumbnail ? Buffer.from(img.jpegThumbnail).toString("base64") : thumbBase64;
-        if (url) {
-            menuImageCache = { url, thumbBase64: jpegThumb, at: Date.now() };
-            return menuImageCache;
-        }
-    } catch (err) {
-        console.log("[TABLE] Image upload failed:", err?.message || err);
-    }
+    const url =
+        newsletterUrl ||
+        preparedImg?.url ||
+        (preparedImg?.directPath ? `https://mmg.whatsapp.net${preparedImg.directPath}` : "") ||
+        CONFIG.MENU_IMAGE;
 
-    return { url: CONFIG.MENU_IMAGE, thumbBase64, at: Date.now() };
+    menuImageCache = {
+        srcUrl: CONFIG.MENU_IMAGE,
+        url,
+        media: preparedImg,
+        at: Date.now(),
+    };
+    return menuImageCache;
 }
 
 async function sendTableMenu(sock, jid, userName) {
@@ -836,18 +843,23 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const { url, thumbBase64 } = await getMenuImageData(sock);
+    const { url, media } = await getMenuImageData(sock);
+    const outerUrl = media?.url || url;
     const image = {
-        imagePreviewUrl: url,
+        imagePreviewUrl: outerUrl,
         imageHighResUrl: url,
         sourceUrl: url,
-        ...(thumbBase64 ? { jpegThumbnail: thumbBase64 } : {}),
+        ...(media?.mediaKey ? { mediaKey: media.mediaKey } : {}),
+        ...(media?.directPath ? { directPath: media.directPath } : {}),
+        ...(media?.fileSha256 ? { fileSha256: media.fileSha256 } : {}),
+        ...(media?.fileEncSha256 ? { fileEncSha256: media.fileEncSha256 } : {}),
+        ...(media?.mimetype ? { mimetype: media.mimetype } : {}),
     };
     const submessages = [
         {
             messageType: 1,
             gridImageMetadata: {
-                gridImageUrl: { imagePreviewUrl: url, ...(thumbBase64 ? { jpegThumbnail: thumbBase64 } : {}) },
+                gridImageUrl: { imagePreviewUrl: outerUrl },
                 imageUrls: [image],
             },
         },
@@ -857,10 +869,9 @@ async function sendTableMenu(sock, jid, userName) {
         {
             media: {
                 url,
-                mime_type: "image/jpeg",
-                width: 1024,
-                height: 1024,
-                ...(thumbBase64 ? { thumbnail_base64: thumbBase64 } : {}),
+                mime_type: media?.mimetype || "image/jpeg",
+                width: media?.width || 1024,
+                height: media?.height || 1024,
             },
             imagine_type: "IMAGE",
             status: { status: "READY" },
@@ -1096,23 +1107,41 @@ async function fetchMediaFromUrl(url) {
     return null;
 }
 
+function findMediaUrlDeep(node, depth = 0) {
+    if (!node || depth > 4) return "";
+    if (typeof node === "string") {
+        return /^https?:\/\//i.test(node) && !/youtube\.com\/watch|youtu\.be\//i.test(node) ? node : "";
+    }
+    if (Array.isArray(node)) {
+        for (const item of node) {
+            const found = findMediaUrlDeep(item, depth + 1);
+            if (found) return found;
+        }
+        return "";
+    }
+    if (typeof node === "object") {
+        const priorityKeys = [
+            "download_url", "downloadUrl", "audio_url", "audioUrl", "audio",
+            "video_url", "videoUrl", "video", "stream", "url", "link", "media",
+        ];
+        for (const k of priorityKeys) {
+            if (typeof node[k] === "string" && /^https?:\/\//i.test(node[k])) {
+                if (!/youtube\.com\/watch|youtu\.be\//i.test(node[k])) return node[k];
+            }
+        }
+        for (const v of Object.values(node)) {
+            const found = findMediaUrlDeep(v, depth + 1);
+            if (found) return found;
+        }
+    }
+    return "";
+}
+
 function extractMediaCandidate(payload) {
     if (!payload || typeof payload !== "object") return null;
     const data = payload.data || payload.result || payload;
-    const title = data.title || payload.title || "";
-    const mediaUrl =
-        data.url ||
-        data.downloadUrl ||
-        data.download_url ||
-        data.audio ||
-        data.audioUrl ||
-        data.audio_url ||
-        data.video ||
-        data.videoUrl ||
-        data.video_url ||
-        data.stream ||
-        payload.url ||
-        "";
+    const title = data.title || payload.title || data.name || "";
+    const mediaUrl = findMediaUrlDeep(data) || findMediaUrlDeep(payload);
     const thumbnail = data.thumbnail || data.thumb || data.image || payload.thumbnail || "";
     return { title, mediaUrl, thumbnail, raw: data };
 }
@@ -1140,40 +1169,76 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
 
     for (const apiUrl of urls) {
         try {
-            const res = await fetch(apiUrl);
+            const res = await fetch(apiUrl, { headers: { Accept: "application/json, */*" } });
             if (!res.ok) continue;
-            const json = await res.json().catch(() => null);
-            const parsed = extractMediaCandidate(json);
-            if (parsed?.mediaUrl) {
-                candidate = parsed;
-                break;
+            const contentType = res.headers.get("content-type") || "";
+            if (/audio|video/i.test(contentType)) {
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (buf.length > 1024) {
+                    candidate = { title: query, buffer: buf, isAudio: kind !== "video" };
+                    break;
+                }
+            }
+            const text = await res.text();
+            let json = null;
+            try {
+                json = JSON.parse(text);
+            } catch {
+                const match = text.match(/https?:\/\/[^\s"'<>]+/i);
+                if (match) candidate = { title: query, mediaUrl: match[0] };
+            }
+            if (json) {
+                const parsed = extractMediaCandidate(json);
+                if (parsed?.mediaUrl) {
+                    candidate = parsed;
+                    break;
+                }
             }
         } catch {}
     }
 
-    if (!candidate?.mediaUrl) {
+    if (!candidate?.buffer && !candidate?.mediaUrl) {
         return reply(`❌ *${kind.toUpperCase()}* API could not fetch: *${query}*`);
     }
 
     const label = candidate.title || query;
-    if (kind === "video") {
-        try {
+    if (candidate.buffer) {
+        if (kind === "video") {
             await sock.sendMessage(remoteJid, {
-                video: { url: candidate.mediaUrl },
+                video: candidate.buffer,
                 caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
             }, { quoted: msg });
-            return;
-        } catch {}
-    } else {
-        try {
+        } else {
             await sock.sendMessage(remoteJid, {
-                audio: { url: candidate.mediaUrl },
+                audio: candidate.buffer,
                 mimetype: "audio/mpeg",
                 ptt: false,
             }, { quoted: msg });
-            return;
-        } catch {}
+        }
+        return;
     }
+
+    try {
+        const dl = await fetch(candidate.mediaUrl);
+        if (dl.ok) {
+            const buf = Buffer.from(await dl.arrayBuffer());
+            if (buf.length > 1024) {
+                if (kind === "video") {
+                    await sock.sendMessage(remoteJid, {
+                        video: buf,
+                        caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
+                    }, { quoted: msg });
+                    return;
+                }
+                await sock.sendMessage(remoteJid, {
+                    audio: buf,
+                    mimetype: "audio/mpeg",
+                    ptt: false,
+                }, { quoted: msg });
+                return;
+            }
+        }
+    } catch {}
 
     await reply(`🎧 *${label}*\n🔗 ${candidate.mediaUrl}`);
 }
