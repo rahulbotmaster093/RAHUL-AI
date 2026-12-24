@@ -745,7 +745,7 @@ async function sendBoxMenu(sock, jid, userName) {
 }
 
 // ===================== TABLE MENU (rich response with outer image fix) =====================
-let menuImageCache = { srcUrl: "", url: "", media: null, at: 0 };
+let menuImageCache = { srcUrl: "", url: "", previewDataUri: "", media: null, at: 0 };
 
 async function fetchMenuImageBytes() {
     const res = await fetch(CONFIG.MENU_IMAGE);
@@ -807,6 +807,13 @@ async function getMenuImageData(sock) {
         }
     }
 
+    const thumbBuf = preparedImg?.jpegThumbnail
+        ? Buffer.from(preparedImg.jpegThumbnail)
+        : null;
+    const previewDataUri = thumbBuf?.length
+        ? `data:image/jpeg;base64,${thumbBuf.toString("base64")}`
+        : "";
+
     const url =
         newsletterUrl ||
         preparedImg?.url ||
@@ -816,6 +823,7 @@ async function getMenuImageData(sock) {
     menuImageCache = {
         srcUrl: CONFIG.MENU_IMAGE,
         url,
+        previewDataUri,
         media: preparedImg,
         at: Date.now(),
     };
@@ -842,18 +850,19 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const { url, media } = await getMenuImageData(sock);
-    const outerUrl = url || CONFIG.MENU_IMAGE;
+    const { url, previewDataUri, media } = await getMenuImageData(sock);
+    const previewUrl = previewDataUri || url || CONFIG.MENU_IMAGE;
+    const highResUrl = url || CONFIG.MENU_IMAGE;
     const image = {
-        imagePreviewUrl: outerUrl,
-        imageHighResUrl: url,
+        imagePreviewUrl: previewUrl,
+        imageHighResUrl: highResUrl,
         sourceUrl: CONFIG.MENU_IMAGE,
     };
     const submessages = [
         {
             messageType: 1,
             gridImageMetadata: {
-                gridImageUrl: { imagePreviewUrl: outerUrl },
+                gridImageUrl: { imagePreviewUrl: previewUrl },
                 imageUrls: [image],
             },
         },
@@ -862,10 +871,14 @@ async function sendTableMenu(sock, jid, userName) {
     const primitives = [
         {
             media: {
-                url,
+                url: highResUrl,
                 mime_type: media?.mimetype || "image/jpeg",
                 width: media?.width || 1024,
                 height: media?.height || 1024,
+                ...(media?.directPath ? { direct_path: media.directPath } : {}),
+                ...(media?.mediaKey ? { media_key: Buffer.from(media.mediaKey).toString("base64") } : {}),
+                ...(media?.fileSha256 ? { file_sha256: Buffer.from(media.fileSha256).toString("base64") } : {}),
+                ...(media?.fileEncSha256 ? { file_enc_sha256: Buffer.from(media.fileEncSha256).toString("base64") } : {}),
             },
             imagine_type: "IMAGE",
             status: { status: "READY" },
@@ -928,24 +941,7 @@ async function sendTableMenu(sock, jid, userName) {
             console.log("[TABLE] This Baileys version has no rich response support. Update @whiskeysockets/baileys.");
             return sendBoxMenu(sock, jid, userName);
         }
-        const id = await sock.relayMessage(jid, message, {});
-        try {
-            const edit = proto.Message.fromObject({
-                botForwardedMessage: {
-                    message: {
-                        protocolMessage: {
-                            key: { remoteJid: jid, fromMe: true, id },
-                            type: 14,
-                            editedMessage: content,
-                            timestampMs: Date.now(),
-                        },
-                    },
-                },
-            });
-            await sock.relayMessage(jid, edit, {});
-        } catch (err) {
-            console.log("[TABLE] Edit failed:", err?.message || err);
-        }
+        await sock.relayMessage(jid, message, {});
         return true;
     } catch (err) {
         console.log("[TABLE] Send failed:", err?.message || err);
