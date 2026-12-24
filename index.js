@@ -37,6 +37,3 @@ function startHealthServer() {
 
 printLedBanner(4, "ONLINE");
 startHealthServer();
-
-// Tuzya real bot entry la ithe call kar (e.g. import "./bot.js";)
-await import("./bot.js");
