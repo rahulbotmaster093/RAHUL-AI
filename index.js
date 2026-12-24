@@ -818,9 +818,9 @@ async function sendBoxMenu(sock, jid, userName) {
 // ===================== TABLE MENU (clean rich response without white box) =====================
 let menuImageCache = { srcUrl: "", media: null, at: 0 };
 
-async function getMenuImageMedia(sock) {
+async function getMenuImageMedia(sock, srcUrl = CONFIG.MENU_HEADER_IMAGE) {
     if (
-        menuImageCache.srcUrl === CONFIG.MENU_IMAGE &&
+        menuImageCache.srcUrl === srcUrl &&
         menuImageCache.media?.mediaKey &&
         Date.now() - menuImageCache.at < 60 * 60 * 1000
     ) {
@@ -829,7 +829,7 @@ async function getMenuImageMedia(sock) {
 
     let body = null;
     try {
-        const res = await fetch(CONFIG.MENU_IMAGE);
+        const res = await fetch(srcUrl);
         if (res.ok) {
             const buf = Buffer.from(await res.arrayBuffer());
             if (buf.length) body = buf;
@@ -840,12 +840,12 @@ async function getMenuImageMedia(sock) {
 
     try {
         const prepared = await prepareWAMessageMedia(
-            body ? { image: body } : { image: { url: CONFIG.MENU_IMAGE } },
+            body ? { image: body } : { image: { url: srcUrl } },
             { upload: sock.waUploadToServer },
         );
         const imgMsg = prepared?.imageMessage || null;
         if (imgMsg?.mediaKey && (imgMsg.url || imgMsg.directPath)) {
-            menuImageCache = { srcUrl: CONFIG.MENU_IMAGE, media: imgMsg, at: Date.now() };
+            menuImageCache = { srcUrl, media: imgMsg, at: Date.now() };
             return imgMsg;
         }
     } catch (err) {
@@ -855,7 +855,7 @@ async function getMenuImageMedia(sock) {
 }
 
 async function sendTableMenu(sock, jid, userName) {
-    const header = `# ${CONFIG.BOT_NAME}\n![](${CONFIG.MENU_HEADER_IMAGE})`;
+    const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
@@ -865,8 +865,15 @@ async function sendTableMenu(sock, jid, userName) {
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
 
-    const submessages = [{ messageType: 2, messageText: header }];
-    const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
+    const imgMsg = await getMenuImageMedia(sock, CONFIG.MENU_HEADER_IMAGE);
+    const submessages = [
+        { messageType: 2, messageText: header },
+        ...(imgMsg ? [{ messageType: 5, imageMetadata: { imageMessage: imgMsg } }] : []),
+    ];
+    const primitives = [
+        { text: header, __typename: "GenAIMarkdownTextUXPrimitive" },
+        ...(imgMsg ? [{ media: imgMsg, __typename: "GenAIMediaUXPrimitive" }] : []),
+    ];
 
     for (const [title, list] of groups) {
         const rows = [[title, "", ""]];
