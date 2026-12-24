@@ -27,6 +27,7 @@ const CONFIG = {
     OWNER_NUMBER: "",
     PREFIX: ".",
     MENU_IMAGE: "https://sam-cdn.zone.id/files/9bbEXsGeGi.jpg",
+    MENU_HEADER_IMAGE: "https://sam-cdn.zone.id/files/JrOBWN6WS4.jpg",
     STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
     YTS2_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
     PORT: Number(process.env.PORT || 8000),
@@ -516,6 +517,58 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
+function transcodeToCleanMp3(inputBuffer) {
+    return new Promise((resolve) => {
+        const ext = inputBuffer?.subarray(4, 8).toString("ascii") === "ftyp" ? "mp4" : "bin";
+        const tmpIn = path.join(os.tmpdir(), `rahul-aud-in-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`);
+        const tmpOut = path.join(os.tmpdir(), `rahul-aud-out-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
+        fs.writeFileSync(tmpIn, inputBuffer);
+
+        const proc = spawn("ffmpeg", [
+            "-y",
+            "-i", tmpIn,
+            "-vn",
+            "-ar", "44100",
+            "-ac", "2",
+            "-acodec", "libmp3lame",
+            "-b:a", "128k",
+            tmpOut,
+        ]);
+
+        proc.on("error", () => {
+            try { fs.unlinkSync(tmpIn); } catch {}
+            resolve(null);
+        });
+
+        proc.on("close", (code) => {
+            try { fs.unlinkSync(tmpIn); } catch {}
+            if (code === 0 && fs.existsSync(tmpOut)) {
+                const buf = fs.readFileSync(tmpOut);
+                try { fs.unlinkSync(tmpOut); } catch {}
+                resolve(isValidAudioBuffer(buf) ? buf : null);
+            } else {
+                try { fs.unlinkSync(tmpOut); } catch {}
+                resolve(null);
+            }
+        });
+    });
+}
+
+function isValidAudioBuffer(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 8192) return false;
+    const headStr = buf.subarray(0, 64).toString("utf8").trim().toLowerCase();
+    if (headStr.startsWith("<!doctype") || headStr.startsWith("<html") || headStr.startsWith("{") || headStr.startsWith("[")) {
+        return false;
+    }
+    const isMp3 = buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+    const isOgg = buf.subarray(0, 4).toString("ascii") === "OggS";
+    const isWav = buf.subarray(0, 4).toString("ascii") === "RIFF";
+    const isFlac = buf.subarray(0, 4).toString("ascii") === "fLaC";
+    const isMp4 = buf.subarray(4, 8).toString("ascii") === "ftyp";
+    const isWebm = buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    return isMp3 || isOgg || isWav || isFlac || isMp4 || isWebm;
+}
+
 async function markStatusViewed(sock, msg) {
     const key = msg?.key;
     if (!key?.id) return;
@@ -802,17 +855,7 @@ async function getMenuImageMedia(sock) {
 }
 
 async function sendTableMenu(sock, jid, userName) {
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    const header = [
-        `# ${CONFIG.BOT_NAME}`,
-        `_${settings.mode} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
-        ``,
-        `**Owner:** ${CONFIG.OWNER_NAME}`,
-        ...(CONFIG.OWNER_NUMBER ? [`**Owner No:** ${CONFIG.OWNER_NUMBER}`] : []),
-        `**User:** ${userName}`,
-        `**Free RAM:** ${mb(os.freemem())} MB of ${mb(os.totalmem())} MB`,
-        `**Users:** ${knownUsers.size}`,
-    ].join("\n");
+    const header = `# ${CONFIG.BOT_NAME}\n![](${CONFIG.MENU_HEADER_IMAGE})`;
     const groups = [
         ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm"]],
@@ -840,9 +883,7 @@ async function sendTableMenu(sock, jid, userName) {
         });
     }
 
-    const footer = `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`;
-    submessages.push({ messageType: 2, messageText: footer });
-    primitives.push({ text: footer, __typename: "GenAIMarkdownTextUXPrimitive" });
+    const footer = "";
 
     const data = Buffer.from(JSON.stringify({
         response_id: crypto.randomUUID(),
@@ -1043,30 +1084,32 @@ async function fetchMediaFromUrl(url) {
     return null;
 }
 
-function findMediaUrlDeep(node, depth = 0) {
+function findStreamUrlDeep(node, keys, depth = 0) {
     if (!node || depth > 5) return "";
     if (typeof node === "string") {
-        return /^https?:\/\//i.test(node) && !/youtube\.com\/watch|youtu\.be\//i.test(node) ? node : "";
+        if (!/^https?:\/\//i.test(node)) return "";
+        if (/youtube\.com\/watch|youtu\.be\//i.test(node)) return "";
+        if (/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(node)) return "";
+        return node;
     }
     if (Array.isArray(node)) {
         for (const item of node) {
-            const found = findMediaUrlDeep(item, depth + 1);
+            const found = findStreamUrlDeep(item, keys, depth + 1);
             if (found) return found;
         }
         return "";
     }
     if (typeof node === "object") {
-        const priorityKeys = [
-            "download_url", "downloadUrl", "audio_url", "audioUrl", "audio",
-            "video_url", "videoUrl", "video", "stream", "url", "link", "media",
-        ];
-        for (const k of priorityKeys) {
-            if (typeof node[k] === "string" && /^https?:\/\//i.test(node[k])) {
-                if (!/youtube\.com\/watch|youtu\.be\//i.test(node[k])) return node[k];
+        for (const k of keys) {
+            const val = node[k];
+            if (typeof val === "string" && /^https?:\/\//i.test(val)) {
+                if (!/youtube\.com\/watch|youtu\.be\//i.test(val) && !/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(val)) {
+                    return val;
+                }
             }
         }
         for (const v of Object.values(node)) {
-            const found = findMediaUrlDeep(v, depth + 1);
+            const found = findStreamUrlDeep(v, keys, depth + 1);
             if (found) return found;
         }
     }
@@ -1093,6 +1136,69 @@ async function fetchYts2Results(query) {
     if (!res.ok) throw new Error(`yts2 HTTP ${res.status}`);
     const json = await res.json();
     return extractYts2Items(json);
+}
+
+async function downloadValidatedAudio(url, isVideoKind = false) {
+    if (!url) return null;
+    try {
+        const dl = await fetch(url, {
+            headers: {
+                "User-Agent": "Mozilla/5.0",
+                Accept: "*/*",
+            },
+        });
+        if (!dl.ok) return null;
+        const ct = (dl.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("text/html") || ct.includes("application/json")) return null;
+        const buf = Buffer.from(await dl.arrayBuffer());
+        if (!isValidAudioBuffer(buf)) return null;
+
+        const cleanMp3 = await transcodeToCleanMp3(buf);
+        if (cleanMp3) return { buffer: cleanMp3, mimetype: "audio/mpeg" };
+        if (!isVideoKind && (ct.includes("audio") || buf.subarray(0, 3).toString("ascii") === "ID3")) {
+            return { buffer: buf, mimetype: "audio/mpeg" };
+        }
+    } catch {}
+    return null;
+}
+
+async function tryFallbackAudioByWatchUrl(watchUrl) {
+    if (!watchUrl) return null;
+    const endpoints = [
+        process.env.AUDIO_DL_API ? `${process.env.AUDIO_DL_API}${encodeURIComponent(watchUrl)}` : "",
+    ].filter(Boolean);
+
+    for (const ep of endpoints) {
+        try {
+            const res = await fetch(ep, { headers: { Accept: "application/json, */*" } });
+            if (!res.ok) continue;
+            const ct = (res.headers.get("content-type") || "").toLowerCase();
+            if (ct.includes("audio")) {
+                const buf = Buffer.from(await res.arrayBuffer());
+                const clean = await transcodeToCleanMp3(buf);
+                if (clean) return { buffer: clean, mimetype: "audio/mpeg" };
+            }
+            const json = await res.json().catch(() => null);
+            const candidate = findStreamUrlDeep(json, ["audio_url", "audioUrl", "download_url", "url", "link"]);
+            const dl = await downloadValidatedAudio(candidate, false);
+            if (dl) return dl;
+        } catch {}
+    }
+
+    // Cobalt fallback (if reachable)
+    try {
+        const res = await fetch("https://api.cobalt.tools/", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ url: watchUrl, downloadMode: "audio", audioFormat: "mp3" }),
+        });
+        if (res.ok) {
+            const json = await res.json().catch(() => null);
+            const dl = await downloadValidatedAudio(json?.url, false);
+            if (dl) return dl;
+        }
+    } catch {}
+    return null;
 }
 
 async function handleYts2Search(sock, remoteJid, msg, query) {
@@ -1137,35 +1243,44 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
 
     const label = first.title || first.name || query;
     const watchUrl = first.url || first.link || (first.videoId ? `https://youtu.be/${first.videoId}` : "");
-    const directMediaUrl = findMediaUrlDeep(first);
 
-    if (directMediaUrl) {
-        try {
-            const dl = await fetch(directMediaUrl);
-            if (dl.ok) {
-                const buf = Buffer.from(await dl.arrayBuffer());
-                if (buf.length > 1024) {
-                    if (kind === "video") {
+    if (kind === "video") {
+        const videoUrl = findStreamUrlDeep(first, ["video_url", "videoUrl", "download_url", "url", "stream"]);
+        if (videoUrl && !/youtube\.com|youtu\.be/i.test(videoUrl)) {
+            try {
+                const dl = await fetch(videoUrl);
+                if (dl.ok) {
+                    const buf = Buffer.from(await dl.arrayBuffer());
+                    if (isValidAudioBuffer(buf)) {
                         await sock.sendMessage(remoteJid, {
                             video: buf,
                             caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}`,
                         }, { quoted: msg });
                         return;
                     }
-                    await sock.sendMessage(remoteJid, {
-                        audio: buf,
-                        mimetype: "audio/mpeg",
-                        ptt: false,
-                    }, { quoted: msg });
-                    return;
                 }
-            }
-        } catch {}
+            } catch {}
+        }
+    } else {
+        const audioUrl = findStreamUrlDeep(first, ["audio_url", "audioUrl", "download_url", "stream", "mp3"]);
+        const audio =
+            (await downloadValidatedAudio(audioUrl, false)) ||
+            (await tryFallbackAudioByWatchUrl(watchUrl));
+
+        if (audio?.buffer) {
+            await sock.sendMessage(remoteJid, {
+                audio: audio.buffer,
+                mimetype: audio.mimetype,
+                ptt: false,
+            }, { quoted: msg });
+            return;
+        }
     }
 
     const thumb = first.thumbnail || first.thumb || first.image || "";
     const meta = [
         kind === "video" ? `🎬 *${label}*` : `🎧 *${label}*`,
+        `⚠️ Direct playable audio stream yts2 madhun milala nahi (broken audio bubble टाळला).`,
         first.timestamp || first.duration ? `⏱ ${first.timestamp || first.duration}` : "",
         first.author?.name || first.channel || "",
         watchUrl ? `🔗 ${watchUrl}` : "",
