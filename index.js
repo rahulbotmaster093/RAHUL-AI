@@ -59,7 +59,8 @@ const DEFAULT_SETTINGS = {
     ownerNumber: CONFIG.OWNER_NUMBER,
     menuImage: CONFIG.MENU_IMAGE,
     aliveImage: CONFIG.ALIVE_IMAGE,
-    menuStyle: 1,
+    menuStyle: "default", // "default" | "big" | "small" | "image" | "text" | "compact" | "card"
+    automenu: false,
     themeId: 1,
     pingStyle: "⚡ {bot} Pong! | {ms}ms",
     chatbot: false,
@@ -68,6 +69,7 @@ const DEFAULT_SETTINGS = {
     buttons: true,
 };
 
+const MENU_STYLES = ["default", "big", "small", "image", "text", "compact", "card"];
 const AUTO_REACT_EMOJIS = ["😂", "😀", "😅", "😃", "🌹", "🌷", "💮", "🌸", "❤️", "💯", "💥"];
 
 // ===================== 100 DISTINCT THEMES (theme.js style) =====================
@@ -83,18 +85,37 @@ const THEME_ARCHETYPES = [
     "Mirai", "Onyx", "Quartz", "Amber", "Jade", "Indigo", "Coral", "Ivory", "Slate", "Chrome",
 ];
 const THEME_ICONS = ["⚡", "🔥", "💎", "🌌", "🐉", "👑", "🛰️", "🎭", "🪩", "🧿", "⚔️", "🌸", "🧊", "🌋", "✨"];
+const THEME_FRAMES = [
+    ["╭───❖ ", "│ ", "╰──────────────❖"],
+    ["┌──【 ", "┆ ", "└──【 END 】"],
+    ["╔═══╡ ", "║ ", "╚══════════════╝"],
+    ["◈━━ ", "▸ ", "◈━━━━━━━━━━━━━━◈"],
+    ["❖═ ", "• ", "❖══════════════❖"],
+    ["┏━━ ", "┃ ", "┗━━━━━━━━━━━━━━┛"],
+    ["【 ", "» ", "】══════════════"],
+    ["『 ", "◦ ", "』──────────────"],
+    ["⟪ ", "✦ ", "⟫══════════════"],
+    ["☁️ ", "→ ", "☁️══════════════"],
+];
+const THEME_BULLETS = ["➤", "✦", "▸", "❖", "⚡", "◈", "•", "★", "➔", "◆"];
 
 const THEMES = Array.from({ length: 100 }, (_, idx) => {
     const id = idx + 1;
     const adj = THEME_ADJECTIVES[idx % THEME_ADJECTIVES.length];
     const arch = THEME_ARCHETYPES[Math.floor(idx / THEME_ADJECTIVES.length) % THEME_ARCHETYPES.length];
     const icon = THEME_ICONS[idx % THEME_ICONS.length];
-    const variant = id % 5;
+    const [top, pipe, bottom] = THEME_FRAMES[idx % THEME_FRAMES.length];
+    const bullet = THEME_BULLETS[(idx * 3) % THEME_BULLETS.length];
+    const layout = ["classic", "minimal", "grid", "inline", "banner"][idx % 5];
     return {
         id,
         name: `${adj} ${arch}`,
         icon,
-        variant,
+        top,
+        pipe,
+        bottom,
+        bullet,
+        layout,
     };
 });
 
@@ -127,6 +148,7 @@ function syncConfigFromSettings() {
     if (typeof settings.ownerNumber === "string") CONFIG.OWNER_NUMBER = settings.ownerNumber.trim();
     if (settings.menuImage) CONFIG.MENU_IMAGE = String(settings.menuImage);
     if (settings.aliveImage) CONFIG.ALIVE_IMAGE = String(settings.aliveImage);
+    if (!MENU_STYLES.includes(settings.menuStyle)) settings.menuStyle = "default";
 }
 syncConfigFromSettings();
 
@@ -160,6 +182,7 @@ const TOGGLES = [
     ["noprefix", "🔓 NoPrefix"],
     ["chatbot", "🤖 Chatbot"],
     ["autovv", "👁️ AutoVV"],
+    ["automenu", "🔄 AutoMenu"],
 ];
 
 function menuButtons(page = 1) {
@@ -187,7 +210,7 @@ function menuButtons(page = 1) {
         ],
         4: [
             cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("ping3", "🚀"), cmd("alive", "💚"),
-            cmd("theme", "🎨"), cmd("tourl", "☁️"), cmd("setprefix", "✏️"),
+            cmd("theme", "🎨"), cmd("menustyle", "📐"), cmd("tourl", "☁️"), cmd("setprefix", "✏️"),
             cmd("status", "📸"), cmd("settings", "⚙️"),
             cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
         ],
@@ -250,7 +273,7 @@ function menuSections() {
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
             row("menu4", "Tap menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
-            row("alive", "Bot alive status"), row("theme", "100 menu themes"),
+            row("alive", "Bot alive status"), row("theme", "100 menu themes"), row("menustyle", "Menu layout style"),
         ] },
         { title: "SETTINGS (tap = ON/OFF)", rows: [
             row("settings", "Settings panel"),
@@ -318,7 +341,7 @@ const buttonJs = {
             : `${text}\n\n_${foot}_`;
         const opts = quoted ? { quoted } : undefined;
         let sent;
-        if (imageUrl) {
+        if (imageUrl && settings.menuStyle !== "text") {
             try {
                 sent = await sock.sendMessage(jid, { image: { url: imageUrl }, caption: numbered }, opts);
             } catch (err) {
@@ -404,6 +427,8 @@ function startHealthServer() {
                 bot: CONFIG.BOT_NAME,
                 owner: CONFIG.OWNER_NAME,
                 theme: getActiveTheme().id,
+                menuStyle: settings.menuStyle,
+                automenu: settings.automenu,
                 connected: isConnected,
                 extraSessions: extraSockets.size,
                 reconnectAttempts,
@@ -793,36 +818,54 @@ async function connectWithSessionId(sock, remoteJid, msg, rawSessionId) {
     await startExtraSession(cleanSid, sessionHash, remoteJid, msg);
 }
 
-// ===================== THEMED MENUS (.menu, .menu2, .menu3 & .menu4) =====================
+// ===================== AUTOMENU ROTATION & 100-THEME ENGINE =====================
 const knownUsers = new Set();
+
+function rotateAutoMenuIfEnabled() {
+    if (!settings.automenu) return;
+    const nextThemeId = ((Number(settings.themeId) || 1) % 100) + 1;
+    const curStyleIdx = MENU_STYLES.indexOf(settings.menuStyle);
+    const nextStyle = MENU_STYLES[(curStyleIdx + 1) % MENU_STYLES.length];
+    settings.themeId = nextThemeId;
+    settings.menuStyle = nextStyle;
+    saveSettings(settings);
+}
 
 function box(title, lines) {
     const t = getActiveTheme();
-    const topByVar = [
-        `╭───❖ *${title}*`,
-        `┌──【 ${t.icon} ${title} 】`,
-        `╔═══╡ *${title}*`,
-        `◈━━ ${title} ━━◈`,
-        `❖═ ${t.icon} ${title} ═❖`,
-    ];
-    const botByVar = [
-        `╰──────────────❖`,
-        `└──【 ${t.name} #${t.id} 】`,
-        `╚══════════════╝`,
-        `◈━━━━━━━━━━━━━━◈`,
-        `❖══════════════❖`,
-    ];
-    const pipe = t.variant === 3 ? "║ " : "│ ";
-    return [topByVar[t.variant], ...lines.map((l) => `${pipe}${l}`), botByVar[t.variant]].join("\n");
+    if (settings.menuStyle === "small" || settings.menuStyle === "compact") {
+        return `[${t.icon} ${title}] ${lines.join(" · ")}`;
+    }
+    if (settings.menuStyle === "text") {
+        return `*${title}*\n` + lines.map((l) => `- ${l}`).join("\n");
+    }
+    if (settings.menuStyle === "card") {
+        return `┌─ ${t.icon} *${title}* ─┐\n` + lines.map((l) => `│ ${t.bullet} ${l}`).join("\n") + `\n└────────────┘`;
+    }
+    const formatted = t.layout === "inline"
+        ? [`${t.top}${title} — ${lines.join(" | ")}`]
+        : [
+            `${t.top}*${title}*`,
+            ...lines.map((l) => `${t.pipe}${l}`),
+            `${t.bottom}`,
+        ];
+    return formatted.join("\n");
 }
 
 function banner(subtitle) {
     const t = getActiveTheme();
-    return `${t.icon} *${CONFIG.BOT_NAME}* · _${t.name} (T#${t.id})_\n_${subtitle}_`;
+    if (settings.menuStyle === "small") {
+        return `${t.icon} *${CONFIG.BOT_NAME}* [T#${t.id}] · ${subtitle}`;
+    }
+    if (settings.menuStyle === "big") {
+        return `╔════════════════════╗\n  ${t.icon} *${CONFIG.BOT_NAME}* #${t.id}\n  _${t.name}_\n╚════════════════════╝\n_${subtitle}_`;
+    }
+    return `${t.icon} *${CONFIG.BOT_NAME}* · _${t.name} (T#${t.id}) · Style:${settings.menuStyle}_\n_${subtitle}_`;
 }
 
 function cmds(list) {
-    return list.map((c) => `➤ ${CONFIG.PREFIX}${c}`);
+    const t = getActiveTheme();
+    return list.map((c) => `${t.bullet} ${CONFIG.PREFIX}${c}`);
 }
 
 async function sendBoxMenu(sock, jid, userName) {
@@ -837,7 +880,7 @@ async function sendBoxMenu(sock, jid, userName) {
         `👥 *Users:* ${knownUsers.size}`,
     ].join("\n");
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme"]],
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "automenu"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
@@ -850,6 +893,10 @@ async function sendBoxMenu(sock, jid, userName) {
         `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})  ·  send/sent/give status la reply kara`,
     ].join("\n\n");
 
+    if (settings.menuStyle === "text") {
+        await sock.sendMessage(jid, { text: caption });
+        return true;
+    }
     try {
         await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption });
     } catch (err) {
@@ -862,10 +909,12 @@ async function sendBoxMenu(sock, jid, userName) {
 let menuImageCache = { srcUrl: "", media: null, at: 0 };
 
 async function sendTableMenu(sock, jid, userName) {
-    // Removed `![](${CONFIG.MENU_HEADER_IMAGE})` from below RAHUL AI header as requested
+    if (settings.menuStyle === "text" || settings.menuStyle === "image" || settings.menuStyle === "card" || settings.menuStyle === "big" || settings.menuStyle === "small") {
+        return sendBoxMenu(sock, jid, userName);
+    }
     const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme"]],
+        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "automenu"]],
         ["SETTINGS", ["settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"]],
         ["MEDIA & TOOLS", ["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "update", "restart"]],
@@ -938,12 +987,13 @@ function buildMenu() {
             `👑 Owner : ${CONFIG.OWNER_NAME}`,
             ...(CONFIG.OWNER_NUMBER ? [`📱 Owner No : ${CONFIG.OWNER_NUMBER}`] : []),
             `🎨 Theme : ${t.name} (#${t.id}/100)`,
+            `📐 Style : ${settings.menuStyle} (AutoMenu: ${settings.automenu ? "ON" : "OFF"})`,
             `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
             `🔗 Sessions : ${extraSockets.size}`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "automenu", "settings", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast"])),
         box("🎛️ TOGGLES", cmds(["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "chatbot", "autovv", "btnmode"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "song", "music", "video", "yts2", "mp3", "image", "tourl", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
@@ -953,7 +1003,8 @@ function buildMenu() {
 
 function buildMenu2() {
     const p = CONFIG.PREFIX;
-    const guide = (title, items) => box(title, items.map(([c, d]) => `*${p}${c}*\n│    ↳ _${d}_`));
+    const t = getActiveTheme();
+    const guide = (title, items) => box(title, items.map(([c, d]) => `${t.bullet} *${p}${c}* — _${d}_`));
     return [
         banner("Command Guide"),
         guide("GENERAL", [
@@ -961,6 +1012,8 @@ function buildMenu2() {
             ["allcmd", "All commands list"],
             ["alive", "Alive status + image"],
             ["theme <1-100|random|list>", "Switch 100 themes"],
+            ["menustyle <big|small|image|text|compact|card>", "Menu layout"],
+            ["automenu on|off", "Auto rotate menu style & theme"],
             ["settings", "Live ON/OFF buttons"],
             ["setprefix <p>", "Change command prefix"],
             ["noprefix on|off", "Run without prefix"],
@@ -1003,10 +1056,11 @@ function buildMenu3(userName) {
             `🙋 User : ${userName}`,
             `👑 Owner : ${CONFIG.OWNER_NAME}`,
             `🎨 Theme : ${t.name} (#${t.id}/100)`,
+            `📐 Style : ${settings.menuStyle}`,
             `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`,
             `👥 Users : ${knownUsers.size}`,
         ]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme"]),
+        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle • automenu"]),
         box("SETTINGS", ["settings • setprefix • noprefix • setimg • setaliveimg • setping • botname • ownername • setownernumber • mode • btnmode", "autostatusview • alwaysonline • autodl • autoreact • autobgm • chatbot • autovv"]),
         box("SYSTEM", ["ping • ping2 • ping3 • uptime • sysinfo • owner • jid • broadcast • update • restart"]),
         box("SEARCH & TOOLS", ["play • song • music • video • yts2 • image • tourl • creact"]),
@@ -1050,11 +1104,11 @@ function buildSettingsText() {
             `👑 Owner : *${CONFIG.OWNER_NAME}*`,
             `📱 Owner No : *${CONFIG.OWNER_NUMBER || "Not set"}*`,
             `🎨 Theme : *${t.name} (#${t.id}/100)*`,
+            `📐 Style : *${settings.menuStyle}*`,
             `📶 Mode : *${settings.mode.toUpperCase()}*`,
             `🔤 Prefix : *${CONFIG.PREFIX}*`,
             `🔗 Sessions : *${extraSockets.size}*`,
         ]),
-        box("MENUS", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "status", "btnmode"])),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
         `👇 _ON/OFF sathi khali tap kara_`,
     ].join("\n\n");
@@ -1300,7 +1354,7 @@ const KNOWN_COMMANDS = new Set([
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber",
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
-    "chatbot", "autovv", "alive", "theme", "creact", "channelreact",
+    "chatbot", "autovv", "automenu", "menustyle", "alive", "theme", "creact", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
     "play", "song", "music", "video", "yts2", "image", "pair",
     "tourl", "upload", "geturl", "uguu",
@@ -1345,7 +1399,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
             if (!msg.key.fromMe) knownUsers.add(senderJid);
 
-            // Auto View-Once saver
             if (settings.autovv && !msg.key.fromMe && isViewOnceMsg(msg)) {
                 try {
                     const vvMedia = await downloadQuotedOrCurrentBuffer(msg);
@@ -1361,7 +1414,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 } catch {}
             }
 
-            // Button toggle handler
             const toggleMap = {
                 toggle_autostatusview: "autostatusview",
                 toggle_autodl: "autodl",
@@ -1371,11 +1423,16 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 toggle_noprefix: "noprefix",
                 toggle_chatbot: "chatbot",
                 toggle_autovv: "autovv",
+                toggle_automenu: "automenu",
             };
             if (toggleMap[rawBody]) {
                 if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
                 const key = toggleMap[rawBody];
                 settings[key] = !settings[key];
+                if (key === "automenu" && !settings.automenu) {
+                    settings.themeId = 1;
+                    settings.menuStyle = "default";
+                }
                 saveSettings(settings);
                 if (key === "alwaysonline") {
                     await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
@@ -1412,7 +1469,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 continue;
             }
 
-            // Status Reply Media Sender ("send", "sent", "give")
             const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
             const isReplyToStatus =
                 Boolean(quotedStatus) &&
@@ -1472,7 +1528,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const ownerDigits = String(CONFIG.OWNER_NUMBER || "").replace(/\D/g, "");
             const isOwner = msg.key.fromMe || senderJid === botJid || isExtra || (ownerDigits && senderDigits === ownerDigits);
 
-            // Gemini Chatbot fallback for non-command DM/chat messages when ON
             if (!hasPrefix && !KNOWN_COMMANDS.has(cmd) && settings.chatbot && !msg.key.fromMe && body.trim()) {
                 if (settings.mode === "private" && !isOwner) continue;
                 try {
@@ -1502,6 +1557,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `👑 Owner: *${CONFIG.OWNER_NAME}*`,
                         `⏱ Uptime: *${formatUptime(Date.now() - startTime)}*`,
                         `🎨 Theme: *${t.name} (#${t.id}/100)*`,
+                        `📐 Style: *${settings.menuStyle}*`,
                         `🤖 Gemini Chatbot: *${settings.chatbot ? "ON" : "OFF"}*`,
                         `👁️ AutoVV: *${settings.autovv ? "ON" : "OFF"}*`,
                         `📶 Mode: *${settings.mode.toUpperCase()}*`,
@@ -1545,15 +1601,14 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (arg === "list") {
                         const page = Math.max(1, Math.min(10, Number(args[1]) || 1));
                         const slice = THEMES.slice((page - 1) * 10, page * 10);
-                        await reply(`🎨 *${CONFIG.BOT_NAME} THEMES (Page ${page}/10)*\n\n` + slice.map((t) => `${t.id}. ${t.icon} ${t.name}`).join("\n") + `\n\nUse: ${CONFIG.PREFIX}theme <1-100> or ${CONFIG.PREFIX}theme random`);
+                        await reply(`🎨 *${CONFIG.BOT_NAME} THEMES (Page ${page}/10)*\n\n` + slice.map((t) => `${t.id}. ${t.icon} ${t.name} [${t.layout}]`).join("\n") + `\n\nUse: ${CONFIG.PREFIX}theme <1-100> or ${CONFIG.PREFIX}theme random`);
                         break;
                     }
                     let chosen = null;
                     if (arg === "random") {
                         chosen = THEMES[Math.floor(Math.random() * THEMES.length)];
                     } else if (/^\d+$/.test(arg)) {
-                        const num = Number(arg);
-                        chosen = THEMES.find((t) => t.id === num);
+                        chosen = THEMES.find((t) => t.id === Number(arg));
                     }
                     if (!chosen) {
                         const cur = getActiveTheme();
@@ -1561,9 +1616,38 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         break;
                     }
                     settings.themeId = chosen.id;
-                    settings.menuStyle = chosen.id;
                     saveSettings(settings);
-                    await reply(`✅ Theme changed to *#${chosen.id} ${chosen.name}* ${chosen.icon}`);
+                    await reply(`✅ Theme changed to *#${chosen.id} ${chosen.name}* ${chosen.icon} (${chosen.layout})`);
+                    break;
+                }
+
+                case "menustyle": {
+                    const nextStyle = (args[0] || "").toLowerCase();
+                    if (!MENU_STYLES.includes(nextStyle)) {
+                        return reply(`Usage: ${CONFIG.PREFIX}menustyle <${MENU_STYLES.join(" | ")}>\nCurrent: *${settings.menuStyle}*`);
+                    }
+                    settings.menuStyle = nextStyle;
+                    saveSettings(settings);
+                    await reply(`✅ Menu style changed to *${nextStyle}*`);
+                    break;
+                }
+
+                case "automenu": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(stateArg)) {
+                        return reply(`Usage: ${CONFIG.PREFIX}automenu on | off`);
+                    }
+                    settings.automenu = stateArg === "on";
+                    if (!settings.automenu) {
+                        settings.themeId = 1;
+                        settings.menuStyle = "default";
+                    }
+                    saveSettings(settings);
+                    await reply(
+                        settings.automenu
+                            ? "✅ AutoMenu *ON* — .menu/.menu2/.menu3/.menu4 type kelyavar theme & style automatically change hotil."
+                            : "✅ AutoMenu *OFF* — default theme (#1) & menuStyle (default) set kelay."
+                    );
                     break;
                 }
 
@@ -1576,6 +1660,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         `╭───🚀 *${CONFIG.BOT_NAME} PING3*\n` +
                         `│ ⚡ Speed   : *${ms}ms*\n` +
                         `│ 🎨 Theme   : *#${t.id} ${t.name}*\n` +
+                        `│ 📐 Style   : *${settings.menuStyle}*\n` +
                         `│ ⏱ Uptime  : *${formatUptime(Date.now() - startTime)}*\n` +
                         `│ 💾 RSS RAM : *${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB*\n` +
                         `╰───────────────`
@@ -1786,6 +1871,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu": {
+                    rotateAutoMenuIfEnabled();
                     if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE, list: true, page: 1, title: menuTitle(1), text: buildMenu(),
@@ -1795,6 +1881,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu2": {
+                    rotateAutoMenuIfEnabled();
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE, list: true, page: 2, title: menuTitle(2), text: buildMenu2(),
                         buttons: [{ id: "cmd_menu", text: "✦ Menu V1" }, { id: "cmd_settings", text: "⚙️ Settings" }],
@@ -1803,6 +1890,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu3": {
+                    rotateAutoMenuIfEnabled();
                     if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE, list: true, page: 3, title: menuTitle(3), text: buildMenu3(msg.pushName || senderJid.split("@")[0]),
@@ -1812,6 +1900,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
 
                 case "menu4": {
+                    rotateAutoMenuIfEnabled();
                     await buttonJs.send(sock, remoteJid, msg, {
                         imageUrl: CONFIG.MENU_IMAGE, list: true, page: 4, title: menuTitle(4), text: buildMenu4(),
                         buttons: [{ id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }],
