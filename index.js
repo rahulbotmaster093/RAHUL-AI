@@ -1049,7 +1049,7 @@ async function sendMenu2List(sock, jid, userName) {
         "",
         ...cats.map((c, i) => `${c.emoji} ${boldSans(String(i + 1).padStart(2, "0"))} │ ${c.title} (${c.list.length})`),
         "",
-        `👉 Button dab kiva *${dp()}cat 2* pathav`,
+        `👉 Button Click Hare *${dp()}cat 2* pathav`,
     ].join("\n");
     try {
         const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
@@ -1062,7 +1062,7 @@ async function sendMenu2List(sock, jid, userName) {
                 footer: { text: `${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)}` },
                 nativeFlowMessage: {
                     buttons: [
-                        { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Category Nivda", sections: [{ title: "COMMAND CATEGORIES", rows }] }) },
+                        { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Categorys", sections: [{ title: "COMMAND CATEGORIES", rows }] }) },
                         quick("🏓 Ping", "ping"),
                         quick("⚙️ Settings", "settings"),
                     ],
@@ -1082,7 +1082,7 @@ async function sendMenu2Neon(sock, jid, userName) {
     const cats = allCategories();
     const total = cats.reduce((n, c) => n + c.list.length, 0);
     const hour = Number(new Date().toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }));
-    const greet = hour < 12 ? "🌅 Shubh Sakal" : hour < 17 ? "☀️ Shubh Dupar" : "🌙 Shubh Sandhya";
+    const greet = hour < 12 ? "" : hour < 17 ? "" : "";
     const sections = cats.map((c) => [
         `⟣ ${c.emoji} *${boldSans(c.title)}* ⟢`,
         ...c.list.map((name, i) => `${i === c.list.length - 1 ? "╰" : "├"}┈➤ _${dp()}${smallCaps(name)}_`),
