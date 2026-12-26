@@ -187,7 +187,7 @@ const TOGGLES = [
 
 function menuButtons(page = 1) {
     const p = CONFIG.PREFIX;
-    const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${p}${c}` });
+    const cmd = (c, icon) => ({ id: `${p}${c}`, text: `${icon} ${dp()}${c}` });
     const back = { id: `${p}menu`, text: "🏠 Main Menu" };
     const pages = {
         1: [
@@ -255,7 +255,7 @@ function readPollTap(sock, msg) {
 
 function menuSections() {
     const p = CONFIG.PREFIX;
-    const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${p}${cmd}`, description });
+    const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${dp()}${cmd}`, description });
     return [
         { title: "MENUS", rows: [
             row("menu", "Main menu"), row("menu2", "Swipe card menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
@@ -846,7 +846,7 @@ function banner() {
 
 function cmds(list) {
     const t = getActiveTheme();
-    return list.map((c) => `${t.bullet} ${CONFIG.PREFIX}${c}`);
+    return list.map((c) => `${t.bullet} ${dp()}${c}`);
 }
 
 async function sendBoxMenu(sock, jid, userName) {
@@ -930,13 +930,14 @@ function buildMenu() {
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
+        ...EXTRA_CATS.map((c) => box(`${c.emoji} ${c.title}`, cmds(c.list))),
     ].join("\n\n");
 }
 
 function buildMenu2() {
     const p = CONFIG.PREFIX;
     const t = getActiveTheme();
-    const guide = (title, items) => box(title, items.map(([c, d]) => `${t.bullet} *${p}${c}* — _${d}_`));
+    const guide = (title, items) => box(title, items.map(([c, d]) => `${t.bullet} *${dp()}${c}* — _${d}_`));
     return [
         banner(),
         guide("GENERAL", [
@@ -958,7 +959,247 @@ function buildMenu2() {
     ].join("\n\n");
 }
 
-// ===================== MENU2: SWIPE CARD (CAROUSEL) STYLE =====================
+// ===================== EXTRA COMMANDS PACK =====================
+const EXTRA = new Map();
+const EXTRA_CATS = [];
+function category(title, emoji) { const c = { title, emoji, list: [] }; EXTRA_CATS.push(c); return c; }
+function add(cat, name, usage, run) { EXTRA.set(name, { usage, run }); cat.list.push(name); }
+
+const toNum = (v) => { const n = Number(String(v).replace(/,/g, "")); return String(v).trim() && Number.isFinite(n) ? n : null; };
+const nums = (q) => { const a = q.split(/[\s,]+/).filter(Boolean).map(toNum); return a.length && a.every((n) => n !== null) ? a : null; };
+const fmt = (n) => (Number.isFinite(n) ? String(Number(n.toFixed(6))) : "Khup motha number");
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+
+// ---- unit converters
+const LENGTH = category("LENGTH", "📏");
+const WEIGHT = category("WEIGHT & TEMP", "⚖️");
+const MEASURE = category("MEASURE", "🧪");
+function conv(cat, a, b, from, to, f, back) {
+    for (const [x, y, ux, uy, fn] of [[a, b, from, to, f], [b, a, to, from, back]]) {
+        add(cat, `${x}2${y}`, "<number>", (q) => { const n = toNum(q); return n === null ? null : `${n} ${ux} = *${fmt(fn(n))} ${uy}*`; });
+    }
+}
+const ratio = (cat, a, b, from, to, k) => conv(cat, a, b, from, to, (n) => n * k, (n) => n / k);
+ratio(LENGTH, "km", "mile", "km", "mile", 0.621371);
+ratio(LENGTH, "m", "ft", "m", "ft", 3.28084);
+ratio(LENGTH, "cm", "inch", "cm", "inch", 0.393701);
+ratio(LENGTH, "ft", "inch", "ft", "inch", 12);
+ratio(LENGTH, "m", "cm", "m", "cm", 100);
+ratio(LENGTH, "km", "m", "km", "m", 1000);
+ratio(LENGTH, "cm", "mm", "cm", "mm", 10);
+ratio(LENGTH, "m", "yard", "m", "yard", 1.09361);
+ratio(WEIGHT, "kg", "lb", "kg", "lb", 2.20462);
+ratio(WEIGHT, "g", "oz", "g", "oz", 0.035274);
+ratio(WEIGHT, "kg", "g", "kg", "g", 1000);
+ratio(WEIGHT, "ton", "kg", "ton", "kg", 1000);
+ratio(WEIGHT, "tola", "g", "tola", "g", 11.6638);
+ratio(WEIGHT, "quintal", "kg", "quintal", "kg", 100);
+conv(WEIGHT, "c", "f", "°C", "°F", (n) => n * 9 / 5 + 32, (n) => (n - 32) * 5 / 9);
+conv(WEIGHT, "c", "k", "°C", "K", (n) => n + 273.15, (n) => n - 273.15);
+ratio(MEASURE, "l", "ml", "L", "ml", 1000);
+ratio(MEASURE, "gallon", "l", "US gallon", "L", 3.78541);
+ratio(MEASURE, "acre", "guntha", "acre", "guntha", 40);
+ratio(MEASURE, "hectare", "acre", "hectare", "acre", 2.47105);
+ratio(MEASURE, "kmh", "mph", "km/h", "mph", 0.621371);
+ratio(MEASURE, "gb", "mb", "GB", "MB", 1024);
+ratio(MEASURE, "mb", "kb", "MB", "KB", 1024);
+ratio(MEASURE, "hr", "min", "hr", "min", 60);
+ratio(MEASURE, "day", "hr", "day", "hr", 24);
+ratio(MEASURE, "min", "sec", "min", "sec", 60);
+ratio(MEASURE, "week", "day", "week", "day", 7);
+ratio(MEASURE, "year", "month", "year", "month", 12);
+ratio(MEASURE, "tb", "gb", "TB", "GB", 1024);
+ratio(MEASURE, "mile", "ft", "mile", "ft", 5280);
+
+// ---- text tools
+const TEXT = category("TEXT TOOLS", "🔤");
+const text = (name, fn) => add(TEXT, name, "<text>", (q) => (q ? fn(q) || null : null));
+const words = (q) => q.split(/\s+/).filter(Boolean);
+const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+text("upper", (q) => q.toUpperCase());
+text("lower", (q) => q.toLowerCase());
+text("titlecase", (q) => words(q).map(cap).join(" "));
+text("camelcase", (q) => words(q).map((w, i) => (i ? cap(w) : w.toLowerCase())).join(""));
+text("snakecase", (q) => words(q).join("_").toLowerCase());
+text("kebabcase", (q) => words(q).join("-").toLowerCase());
+text("swapcase", (q) => [...q].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join(""));
+text("wordcount", (q) => `📝 Words: *${words(q).length}*`);
+text("charcount", (q) => `🔠 Characters: *${[...q].length}*`);
+text("vowels", (q) => `Vowels: *${(q.match(/[aeiou]/gi) || []).length}*`);
+text("palindrome", (q) => { const s = q.toLowerCase().replace(/[^a-z0-9]/g, ""); return s ? (s === [...s].reverse().join("") ? "✅ Palindrome aahe" : "❌ Palindrome nahi") : null; });
+text("shufflewords", (q) => words(q).sort(() => Math.random() - 0.5).join(" "));
+text("sortwords", (q) => words(q).sort((a, b) => a.localeCompare(b)).join(" "));
+text("uniquewords", (q) => [...new Set(words(q))].join(" "));
+text("reversewords", (q) => words(q).reverse().join(" "));
+text("clap", (q) => words(q).join(" 👏 "));
+text("spaced", (q) => [...q].join(" "));
+text("nospace", (q) => q.replace(/\s+/g, ""));
+text("mock", (q) => [...q].map((c, i) => (i % 2 ? c.toUpperCase() : c.toLowerCase())).join(""));
+text("leet", (q) => q.replace(/[aeiost]/gi, (c) => ({ a: "4", e: "3", i: "1", o: "0", s: "5", t: "7" }[c.toLowerCase()])));
+
+// ---- fancy fonts
+const FONTS = category("FANCY FONTS", "✨");
+const styled = (upper, lower, digit, holes = {}) => (q) => [...q].map((c) => {
+    if (holes[c]) return holes[c];
+    const n = c.charCodeAt(0);
+    if (upper && n >= 65 && n <= 90) return String.fromCodePoint(upper + n - 65);
+    if (lower && n >= 97 && n <= 122) return String.fromCodePoint(lower + n - 97);
+    if (digit && n >= 48 && n <= 57) return String.fromCodePoint(digit + n - 48);
+    return c;
+}).join("");
+const font = (name, fn) => add(FONTS, name, "<text>", (q) => (q ? fn(q) : null));
+font("bold", styled(0x1d5d4, 0x1d5ee, 0x1d7ec));
+font("italic", styled(0x1d608, 0x1d622));
+font("bolditalic", styled(0x1d63c, 0x1d656));
+font("serifbold", styled(0x1d400, 0x1d41a, 0x1d7ce));
+font("script", styled(0x1d4d0, 0x1d4ea));
+font("gothic", styled(0x1d56c, 0x1d586));
+font("monofont", styled(0x1d670, 0x1d68a, 0x1d7f6));
+font("doublestruck", styled(0x1d538, 0x1d552, 0x1d7d8, { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" }));
+font("fullwidth", styled(0xff21, 0xff41, 0xff10));
+font("bubble", styled(0x24b6, 0x24d0));
+font("squarefont", (q) => styled(0x1f130, 0, 0)(q.toUpperCase()));
+font("smallcaps", (q) => { const m = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ"; return q.replace(/[a-z]/gi, (c) => m[c.toLowerCase().charCodeAt(0) - 97]); });
+font("strike", (q) => [...q].map((c) => c + "\u0336").join(""));
+font("underline", (q) => [...q].map((c) => c + "\u0332").join(""));
+font("upside", (q) => { const m = { a: "ɐ", b: "q", c: "ɔ", d: "p", e: "ǝ", f: "ɟ", g: "ƃ", h: "ɥ", i: "ᴉ", j: "ɾ", k: "ʞ", m: "ɯ", n: "u", p: "d", q: "b", r: "ɹ", t: "ʇ", u: "n", v: "ʌ", w: "ʍ", y: "ʎ" }; return [...q.toLowerCase()].reverse().map((c) => m[c] || c).join(""); });
+
+// ---- codes
+const CODES = category("CODE & SECURITY", "🔐");
+const code = (name, fn) => add(CODES, name, "<text>", (q) => (q ? fn(q) || null : null));
+const MORSE = { a: ".-", b: "-...", c: "-.-.", d: "-..", e: ".", f: "..-.", g: "--.", h: "....", i: "..", j: ".---", k: "-.-", l: ".-..", m: "--", n: "-.", o: "---", p: ".--.", q: "--.-", r: ".-.", s: "...", t: "-", u: "..-", v: "...-", w: ".--", x: "-..-", y: "-.--", z: "--..", 0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----." };
+code("morse", (q) => [...q.toLowerCase()].map((c) => (c === " " ? "/" : MORSE[c] || "")).filter(Boolean).join(" "));
+code("unmorse", (q) => q.split(/\s+/).map((s) => (s === "/" ? " " : Object.keys(MORSE).find((k) => MORSE[k] === s) || "")).join(""));
+code("binary", (q) => [...Buffer.from(q)].map((b) => b.toString(2).padStart(8, "0")).join(" "));
+code("unbinary", (q) => (/^[01\s]+$/.test(q) ? Buffer.from(q.trim().split(/\s+/).map((b) => parseInt(b, 2))).toString() : null));
+code("hexencode", (q) => Buffer.from(q).toString("hex"));
+code("hexdecode", (q) => (/^[0-9a-f\s]+$/i.test(q) ? Buffer.from(q.replace(/\s/g, ""), "hex").toString() : null));
+code("urlencode", (q) => encodeURIComponent(q));
+code("urldecode", (q) => { try { return decodeURIComponent(q); } catch { return null; } });
+const rot = (q, k) => q.replace(/[a-z]/gi, (c) => { const base = c <= "Z" ? 65 : 97; return String.fromCharCode(((c.charCodeAt(0) - base + k) % 26) + base); });
+code("rot13", (q) => rot(q, 13));
+code("caesar", (q) => rot(q, 3));
+code("uncaesar", (q) => rot(q, 23));
+code("atbash", (q) => q.replace(/[a-z]/gi, (c) => { const base = c <= "Z" ? 65 : 97; return String.fromCharCode(base + 25 - (c.charCodeAt(0) - base)); }));
+for (const algo of ["md5", "sha1", "sha384", "sha512"]) code(algo, (q) => crypto.createHash(algo).update(q).digest("hex"));
+
+// ---- math
+const MATH = category("MATHS", "🧮");
+const math = (name, usage, count, fn) => add(MATH, name, usage, (q) => { const a = nums(q); return a && (count === 0 || a.length === count) ? fn(...a) : null; });
+const whole = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+math("square", "<n>", 1, (n) => `${n}² = *${fmt(n * n)}*`);
+math("cube", "<n>", 1, (n) => `${n}³ = *${fmt(n ** 3)}*`);
+math("sqrt", "<n>", 1, (n) => (n < 0 ? null : `√${n} = *${fmt(Math.sqrt(n))}*`));
+math("cbrt", "<n>", 1, (n) => `∛${n} = *${fmt(Math.cbrt(n))}*`);
+math("power", "<a> <b>", 2, (a, b) => `${a}^${b} = *${fmt(a ** b)}*`);
+math("factorial", "<0-170>", 1, (n) => { if (!whole(n, 170)) return null; let r = 1n; for (let i = 2n; i <= BigInt(n); i++) r *= i; return `${n}! = *${r}*`; });
+math("fibonacci", "<1-100>", 1, (n) => { if (!whole(n, 100)) return null; const s = []; let a = 0n, b = 1n; for (let i = 0; i < n; i++) { s.push(a); [a, b] = [b, a + b]; } return s.join(", ") || null; });
+const isPrime = (n) => { if (n < 2) return false; for (let i = 2; i * i <= n; i++) if (n % i === 0) return false; return true; };
+math("isprime", "<n>", 1, (n) => (whole(n, 1e12) ? (isPrime(n) ? `✅ ${n} prime aahe` : `❌ ${n} prime nahi`) : null));
+math("primes", "<2-2000>", 1, (n) => (whole(n, 2000) ? Array.from({ length: n + 1 }, (_, i) => i).filter(isPrime).join(", ") || null : null));
+math("factors", "<n>", 1, (n) => { if (!whole(n, 1e12) || !n) return null; const lo = [], hi = []; for (let i = 1; i * i <= n; i++) if (n % i === 0) { lo.push(i); if (i !== n / i) hi.unshift(n / i); } return [...lo, ...hi].join(", "); });
+const gcd = (a, b) => (b ? gcd(b, a % b) : Math.abs(a));
+math("gcd", "<a> <b>", 2, (a, b) => (Number.isInteger(a) && Number.isInteger(b) ? `GCD = *${gcd(a, b)}*` : null));
+math("lcm", "<a> <b>", 2, (a, b) => (Number.isInteger(a) && Number.isInteger(b) && a && b ? `LCM = *${Math.abs(a * b) / gcd(a, b)}*` : null));
+math("percent", "<marks> <total>", 2, (a, b) => (b ? `*${fmt((a / b) * 100)}%*` : null));
+math("percentof", "<percent> <number>", 2, (a, b) => `${a}% of ${b} = *${fmt((a * b) / 100)}*`);
+math("average", "<numbers>", 0, (...a) => `Average = *${fmt(a.reduce((x, y) => x + y, 0) / a.length)}*`);
+math("total", "<numbers>", 0, (...a) => `Total = *${fmt(a.reduce((x, y) => x + y, 0))}*`);
+math("minimum", "<numbers>", 0, (...a) => `Min = *${Math.min(...a)}*`);
+math("maximum", "<numbers>", 0, (...a) => `Max = *${Math.max(...a)}*`);
+math("median", "<numbers>", 0, (...a) => { a.sort((x, y) => x - y); const m = a.length >> 1; return `Median = *${fmt(a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2)}*`; });
+math("padha", "<n>", 1, (n) => Array.from({ length: 10 }, (_, i) => `${n} × ${i + 1} = ${fmt(n * (i + 1))}`).join("\n"));
+math("circle", "<radius>", 1, (r) => `Area: *${fmt(Math.PI * r * r)}*\nParigh: *${fmt(2 * Math.PI * r)}*`);
+math("rectangle", "<length> <width>", 2, (l, w) => `Area: *${fmt(l * w)}*\nPerimeter: *${fmt(2 * (l + w))}*`);
+math("triangle", "<base> <height>", 2, (b, h) => `Area: *${fmt((b * h) / 2)}*`);
+
+// ---- money
+const MONEY = category("MONEY & NUMBERS", "💰");
+const money = (name, usage, count, fn) => add(MONEY, name, usage, (q) => { const a = nums(q); return a && a.length === count ? fn(...a) : null; });
+money("interest", "<amount> <rate%> <years>", 3, (p, r, t) => `Vyaj: *₹${fmt((p * r * t) / 100)}*\nEkun: *₹${fmt(p + (p * r * t) / 100)}*`);
+money("compound", "<amount> <rate%> <years>", 3, (p, r, t) => `Ekun: *₹${fmt(p * (1 + r / 100) ** t)}*`);
+money("emi", "<loan> <yearly rate%> <months>", 3, (p, r, n) => { const i = r / 1200; return p > 0 && n > 0 ? `EMI: *₹${fmt(Number((i ? (p * i * (1 + i) ** n) / ((1 + i) ** n - 1) : p / n).toFixed(2)))}*` : null; });
+money("discount", "<price> <off%>", 2, (p, d) => `Kimmat: *₹${fmt(p - (p * d) / 100)}* (bachat ₹${fmt((p * d) / 100)})`);
+money("gst", "<amount> <gst%>", 2, (p, g) => `GST: ₹${fmt((p * g) / 100)}\nTotal: *₹${fmt(p + (p * g) / 100)}*`);
+money("tip", "<bill> <tip%>", 2, (p, t) => `Total with tip: *₹${fmt(p + (p * t) / 100)}*`);
+money("splitbill", "<amount> <people>", 2, (p, n) => (n > 0 ? `Pratyeki: *₹${fmt(p / n)}*` : null));
+money("profit", "<cost> <selling>", 2, (c, s) => (c ? `${s >= c ? "Nafa" : "Tota"}: *₹${fmt(Math.abs(s - c))}* (${fmt((Math.abs(s - c) / c) * 100)}%)` : null));
+money("salary", "<monthly>", 1, (m) => `Varshik: *₹${fmt(m * 12)}*\nRoj (30 divas): ₹${fmt(Number((m / 30).toFixed(2)))}`);
+const ROMAN = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
+const toRoman = (n) => { let out = ""; for (const [v, s] of ROMAN) while (n >= v) { out += s; n -= v; } return out; };
+money("roman", "<1-3999>", 1, (n) => (whole(n, 3999) && n ? toRoman(n) : null));
+add(MONEY, "unroman", "<XIV>", (q) => { const s = q.toUpperCase(); let n = 0, i = 0; for (const [v, r] of ROMAN) while (s.startsWith(r, i)) { n += v; i += r.length; if (n > 3999) return null; } return s && i === s.length ? String(n) : null; });
+for (const [name, base] of [["bin", 2], ["oct", 8], ["hex", 16]]) {
+    money(`dec2${name}`, "<number>", 1, (n) => (Number.isSafeInteger(n) ? n.toString(base).toUpperCase() : null));
+    add(MONEY, `${name}2dec`, "<value>", (q) => { const d = "0123456789abcdef".slice(0, base); const s = q.toLowerCase(); return s && s.length <= 40 && [...s].every((c) => d.includes(c)) ? String(parseInt(s, base)) : null; });
+}
+
+// ---- date & world time
+const DATE = category("DATE & TIME", "🕒");
+const zone = (name, tz) => add(DATE, name, "", () => `🕒 *${tz.split("/").pop().replace("_", " ")}:* ${new Date().toLocaleString("en-IN", { timeZone: tz })}`);
+zone("timeindia", "Asia/Kolkata"); zone("timedubai", "Asia/Dubai"); zone("timelondon", "Europe/London"); zone("timenewyork", "America/New_York");
+zone("timetokyo", "Asia/Tokyo"); zone("timesydney", "Australia/Sydney"); zone("timeparis", "Europe/Paris"); zone("timesingapore", "Asia/Singapore");
+const IST = { timeZone: "Asia/Kolkata" };
+const todayIST = () => new Date(new Date().toLocaleDateString("en-CA", IST));
+const parseDate = (q) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(q)) return null; const d = new Date(q); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(q) ? d : null; };
+const dayName = (d) => d.toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" });
+add(DATE, "today", "", () => `📅 ${new Date().toLocaleDateString("en-IN", { ...IST, weekday: "long", day: "numeric", month: "long", year: "numeric" })}`);
+add(DATE, "weekday", "<YYYY-MM-DD>", (q) => { const d = parseDate(q); return d && `📅 ${q}: *${dayName(d)}*`; });
+add(DATE, "daysleft", "<YYYY-MM-DD>", (q) => { const d = parseDate(q); if (!d) return null; const n = Math.round((d - todayIST()) / 864e5); return n >= 0 ? `⏳ *${n}* divas baki` : `⌛ *${-n}* divas zale`; });
+add(DATE, "leapyear", "<year>", (q) => { const y = toNum(q); return Number.isInteger(y) ? ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? `✅ ${y} leap year aahe` : `❌ ${y} leap year nahi`) : null; });
+add(DATE, "newyear", "", () => { const t = todayIST(); return `🎆 Navin varshala *${Math.round((Date.UTC(t.getUTCFullYear() + 1, 0, 1) - t) / 864e5)}* divas baki`; });
+
+// ---- games
+const GAMES = category("GAMES", "🎮");
+const game = (name, usage, run) => add(GAMES, name, usage, run);
+game("8ball", "<question>", (q) => q && `🎱 ${pick(["Ho nakki!", "Nahi vatat.", "Thoda thamb.", "Shakyata aahe.", "Parat vichar.", "100% ho!"])}`);
+game("rps", "rock|paper|scissors", (q) => { const o = ["rock", "paper", "scissors"]; const me = q.toLowerCase(); if (!o.includes(me)) return null; const bot = pick(o); return `Tu: ${me}\nBot: ${bot}\n*${me === bot ? "Draw" : (o.indexOf(me) - o.indexOf(bot) + 3) % 3 === 1 ? "Tu jinklas 🎉" : "Bot jinkla 🤖"}*`; });
+game("toss", "", () => `🪙 *${pick(["Chhapa", "Kata"])}*`);
+game("slot", "", () => { const r = [0, 1, 2].map(() => pick(["🍒", "🍋", "⭐", "💎"])); return `🎰 ${r.join(" | ")}\n${new Set(r).size === 1 ? "JACKPOT 🎉" : "Parat try kar"}`; });
+game("card", "", () => `🃏 ${pick(["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"])}${pick(["♠", "♥", "♦", "♣"])}`);
+game("randnum", "<min> <max>", (q) => { const a = nums(q); return a && a.length === 2 && a.every(Number.isSafeInteger) && a[0] <= a[1] ? `🔢 *${rand(a[0], a[1])}*` : null; });
+game("choose", "a, b, c", (q) => { const o = q.split(",").map((s) => s.trim()).filter(Boolean); return o.length > 1 ? `👉 *${pick(o)}*` : null; });
+game("teams", "<names with space>", (q) => { const n = q.split(/[\s,]+/).filter(Boolean).sort(() => Math.random() - 0.5); return n.length > 1 ? `🔵 ${n.filter((_, i) => i % 2 === 0).join(", ")}\n🔴 ${n.filter((_, i) => i % 2).join(", ")}` : null; });
+game("rate", "<anything>", (q) => q && `⭐ ${q}: *${rand(6, 10)}/10*`);
+game("luck", "", () => `🍀 Aajche luck: *${rand(40, 100)}%*`);
+game("luckycolor", "", () => `🎨 Lucky color: *${pick(["Lal", "Nila", "Hirva", "Pivla", "Gulabi", "Pandhra", "Kesari", "Jambhla"])}*`);
+game("luckynumber", "", () => `🔢 Lucky number: *${rand(1, 99)}*`);
+game("password4", "", () => `🔢 PIN: *${String(crypto.randomInt(10000)).padStart(4, "0")}*`);
+game("randcolor", "", () => `🎨 #${crypto.randomBytes(3).toString("hex").toUpperCase()}`);
+
+// ---- fun messages
+const FUN = category("FUN MESSAGES", "😄");
+const say = (name, list) => add(FUN, name, "", () => pick(list));
+say("truth", ["🤔 Truth: Tujhi sarvat vait savay kontee?", "🤔 Truth: Shevatcha khota kadhi bollas?", "🤔 Truth: Lahanpani kay vhaycha hota?"]);
+say("dare", ["😈 Dare: 30 second mimicry kar.", "😈 Dare: Ek gaana gaun voice note pathav.", "😈 Dare: Mitrala kautukacha message pathav."]);
+say("wyr", ["⚖️ Chaha ki coffee?", "⚖️ Dongar ki samudra?", "⚖️ Udaycha shakti ki adrushya honyachi?"]);
+say("riddle", ["🧩 Jitka kadhal titka motha hoto? (Khadda)", "🧩 Daat aahet pan chavat nahi? (Kangva)", "🧩 Pani pyayla ki marte? (Aag)"]);
+say("suvichar", ["🌼 Prayatna karnaryala harnyachi bhiti nasते.", "🌼 Aajchi mehnat udyacha anand.", "🌼 Shant man, yogya nirnay."]);
+say("vinod", ["😂 Guruji: Homework kuthe? Bandya: Cloud var, paus padla ki yeil.", "😂 Aai: Phone thev! Mi: Charging la thevto, mazya hatat.", "😂 Doctor: Vyayam karta? Patient: Ho, roj alarm band karto."]);
+say("motivate", ["🔥 Aaj suru kar, parfect nantar.", "🔥 Lahan paul pan pudhech nete.", "🔥 Thak, pan thambu nako."]);
+say("compliment", ["💐 Tujha swabhav khup chaan aahe.", "💐 Tu mehnati aahes.", "💐 Tujhyamule vatavaran prasanna hote."]);
+say("goodmorning", ["🌅 Shubh sakal! Divas anandat javo."]);
+say("goodnight", ["🌙 Shubh ratri! Shant zhop."]);
+say("birthday", ["🎂 Vadhdivsachya hardik shubhechha!"]);
+say("anniversary", ["💞 Lagnachya vadhdivsachya shubhechha!"]);
+say("diwali", ["🪔 Shubh Deepawali!"]);
+say("gudhipadwa", ["🚩 Gudhi Padwyachya shubhechha!"]);
+say("ganpati", ["🙏 Ganpati Bappa Morya!"]);
+say("holi", ["🎨 Holi chya rangit shubhechha!"]);
+say("dasara", ["🌿 Dasaryachya shubhechha, sone ghya!"]);
+say("eid", ["🌙 Eid Mubarak!"]);
+say("christmas", ["🎄 Merry Christmas!"]);
+say("thankyou", ["🙏 Manapasun dhanyavad!"]);
+say("sorry", ["🙇 Maaf kar, chukun zala."]);
+say("bestofluck", ["🍀 Parikshesathi khup khup shubhechha!"]);
+say("getwell", ["🌻 Lavkar bare vha!"]);
+say("congrats", ["🎉 Hardik abhinandan!"]);
+
+// NoPrefix ON astana menu madhe "." dakhvaycha nahi
+function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
+
+// ===================== SWIPE CARD (CAROUSEL) MENU =====================
 const MENU2_CARDS = [
     ["MAIN", ["menu", "menu2", "allcmd", "alive", "status", "owner", "jid", "uptime"]],
     ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
@@ -981,38 +1222,97 @@ function menu2CardText(title, list) {
     return [
         `┌───⬟ ${smallCaps(title)} ${smallCaps("command list")} ⬟───`,
         "",
-        ...list.map((c) => `│ ⬡ ${CONFIG.PREFIX}${smallCaps(c)}`),
+        ...list.map((c) => `│ ⬡ ${dp()}${smallCaps(c)}`),
         "",
         `│ ${smallCaps("total commands list")} : ${list.length}`,
         "└────────────────⬟",
     ].join("\n");
 }
 
-async function sendMenu2Carousel(sock, jid) {
+async function sendCarouselMenu(sock, jid) {
+    const extraCards = EXTRA_CATS.map((c) => [c.title, c.list]);
     try {
         const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
-        const cards = MENU2_CARDS.map(([title, list]) => ({
-            header: { hasMediaAttachment: true, imageMessage },
-            body: { text: menu2CardText(title, list) },
-            footer: { text: `${smallCaps("powered by")}\n${smallCaps(CONFIG.OWNER_NAME)}` },
-            nativeFlowMessage: { buttons: [] },
-        }));
+        const groups = [...MENU2_CARDS, ["MORE", ["menutable", "cat"]], ...extraCards];
+        // WhatsApp: ek carousel madhe jaast-jaast 10 cards
+        for (let start = 0; start < groups.length; start += 10) {
+            const cards = groups.slice(start, start + 10).map(([title, list]) => ({
+                header: { hasMediaAttachment: true, imageMessage },
+                body: { text: menu2CardText(title, list) },
+                footer: { text: `${smallCaps("powered by")}\n${smallCaps(CONFIG.OWNER_NAME)}` },
+                nativeFlowMessage: { buttons: [] },
+            }));
+            const message = proto.Message.fromObject({
+                interactiveMessage: {
+                    body: { text: smallCaps(CONFIG.BOT_NAME) },
+                    carouselMessage: { cards, messageVersion: 1 },
+                },
+            });
+            await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
+        }
+    } catch (err) {
+        console.log("[MENU] Carousel failed:", err?.message || err);
+        const caption = [...MENU2_CARDS, ...extraCards].map(([title, list]) => menu2CardText(title, list)).join("\n\n");
+        await sock.sendMessage(jid, { text: caption });
+    }
+}
+
+// ===================== MENU2: CATEGORY LIST STYLE =====================
+const NATIVE_FLOW_NODES = [{
+    tag: "biz",
+    attrs: {},
+    content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }],
+}];
+
+function allCategories() {
+    const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
+    return [
+        ...MENU2_CARDS.map(([title, list], i) => ({ title, emoji: icons[i], list })),
+        ...EXTRA_CATS,
+    ];
+}
+
+function boldSans(value) {
+    return String(value).replace(/[A-Z0-9]/g, (c) => String.fromCodePoint(c >= "A" ? 0x1d5d4 + c.charCodeAt(0) - 65 : 0x1d7ec + Number(c)));
+}
+
+async function sendMenu2List(sock, jid, userName) {
+    const cats = allCategories();
+    const total = cats.reduce((n, c) => n + c.list.length, 0);
+    const caption = [
+        `╔═══❰ ⚡ ${boldSans(CONFIG.BOT_NAME.toUpperCase())} ⚡ ❱═══╗`,
+        `┃ 👤 User   : ${userName}`,
+        `┃ 👑 Owner  : ${CONFIG.OWNER_NAME}`,
+        `┃ ⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
+        `┃ 📶 Mode   : ${settings.mode.toUpperCase()}`,
+        `┃ 📦 Total  : ${total}`,
+        `╚════════════════════╝`,
+        "",
+        ...cats.map((c, i) => `${c.emoji} ${boldSans(String(i + 1).padStart(2, "0"))} │ ${c.title} (${c.list.length})`),
+        "",
+        `👉 Button dab kiva *${dp()}cat 2* pathav`,
+    ].join("\n");
+    try {
+        const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
+        const rows = cats.map((c, i) => ({ id: `${CONFIG.PREFIX}cat ${i + 1}`, title: `${c.emoji} ${c.title}`, description: `${c.list.length} commands` }));
+        const quick = (label, id) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: label, id: `${CONFIG.PREFIX}${id}` }) });
         const message = proto.Message.fromObject({
             interactiveMessage: {
-                body: { text: smallCaps(CONFIG.BOT_NAME) },
-                carouselMessage: { cards, messageVersion: 1 },
+                header: { hasMediaAttachment: true, imageMessage },
+                body: { text: caption },
+                footer: { text: `${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)}` },
+                nativeFlowMessage: {
+                    buttons: [
+                        { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Category Nivda", sections: [{ title: "COMMAND CATEGORIES", rows }] }) },
+                        quick("🏓 Ping", "ping"),
+                        quick("⚙️ Settings", "settings"),
+                    ],
+                },
             },
         });
-        await sock.relayMessage(jid, message, {
-            additionalNodes: [{
-                tag: "biz",
-                attrs: {},
-                content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }],
-            }],
-        });
+        await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
     } catch (err) {
-        console.log("[MENU2] Carousel failed:", err?.message || err);
-        const caption = MENU2_CARDS.map(([title, list]) => menu2CardText(title, list)).join("\n\n");
+        console.log("[MENU2] List menu failed:", err?.message || err);
         try { await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption }); }
         catch { await sock.sendMessage(jid, { text: caption }); }
     }
@@ -1360,7 +1660,7 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
         await buttonJs.send(sock, remoteJid, msg, {
             imageUrl: thumbUrl || CONFIG.MENU_IMAGE,
             title: `🎬 ${title}`,
-            text: `🎬 *${title}*\n🔗 ${finalUrl}\n\nMP3 sathi: \`${p}ytmp3 ${finalUrl}\`\nMP4 sathi: \`${p}ymp4 ${finalUrl}\``,
+            text: `🎬 *${title}*\n🔗 ${finalUrl}\n\nMP3 sathi: \`${dp()}ytmp3 ${finalUrl}\`\nMP4 sathi: \`${dp()}ymp4 ${finalUrl}\``,
             buttons: [
                 { id: `${p}ytmp3 ${finalUrl}`, text: "🎙️ MP3" },
                 { id: `${p}ymp4 ${finalUrl}`, text: "🎞️ MP4" },
@@ -1450,7 +1750,9 @@ const KNOWN_COMMANDS = new Set([
     "tts", "calc", "qr", "short", "quote", "q", "stats",
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
     "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
+    "menutable", "cat",
 ]);
+for (const name of EXTRA.keys()) KNOWN_COMMANDS.add(name);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
 function attachMessageHandlers(sock, { isExtra = false } = {}) {
@@ -1483,9 +1785,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             const senderJid = normalizeJid(msg.key.fromMe ? sock.user?.id : (msg.key.participant || remoteJid));
             let rawBody = extractText(msg);
+            let fromMenu = isTap || isButtonReply;
             const quotedId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
             if (/^\d{1,2}$/.test(rawBody) && numberMenus.has(quotedId)) {
-                rawBody = numberMenus.get(quotedId)[Number(rawBody) - 1] || rawBody;
+                const chosen = numberMenus.get(quotedId)[Number(rawBody) - 1];
+                if (chosen) { rawBody = chosen; fromMenu = true; }
             }
             if (!msg.key.fromMe) knownUsers.add(senderJid);
 
@@ -1571,8 +1875,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && args[0] === "2") cmd += args[0];
 
-            // NoPrefix ON: prefix sobat/shivay donhi chalel. OFF: prefix lagel (button tap sodun).
-            if (!settings.noprefix && !hasPrefix && !isButtonReply) continue;
+            // NoPrefix ON: fakt prefix shivay. OFF: fakt prefix sobat. Button/menu tap nehmi chalto.
+            if (!fromMenu && !buttonMap[rawBody]) {
+                if (settings.noprefix && hasPrefix) continue;
+                if (!settings.noprefix && !hasPrefix) continue;
+            }
 
             if (settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
@@ -1604,7 +1911,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             switch (cmd) {
                 case "connect": {
-                    if (!query) return reply(`Usage: ${CONFIG.PREFIX}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
+                    if (!query) return reply(`Usage: ${dp()}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
                     await connectWithSessionId(sock, remoteJid, msg, query);
                     break;
                 }
@@ -1786,13 +2093,20 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     } catch (err) { await reply(`❌ Upload failed: ${err?.message || "error"}`); }
                     break;
                 }
-                case "menu": {
-                    rotateAutoMenuIfEnabled();
+                case "menu": { rotateAutoMenuIfEnabled(); await sendCarouselMenu(sock, remoteJid); break; }
+                case "menu2": { rotateAutoMenuIfEnabled(); await sendMenu2List(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menutable": {
                     if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 1, title: menuTitle(1), text: buildMenu(), buttons: [{ id: "cmd_menu2", text: "📖 Menu V2" }, { id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }] });
                     break;
                 }
-                case "menu2": { rotateAutoMenuIfEnabled(); await sendMenu2Carousel(sock, remoteJid); break; }
+                case "cat": {
+                    const cats = allCategories();
+                    const c = cats[Number(args[0]) - 1];
+                    if (!c) return reply(`Usage: ${dp()}cat 1-${cats.length}`);
+                    await reply(menu2CardText(c.title, c.list));
+                    break;
+                }
                 case "btnmode": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: btnmode on | off`);
@@ -1847,7 +2161,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "yts2": { if (!query) return reply(`Usage: yts2 <query>`); await reply(`🔎 Searching *${query}*...`); await handleYts2Search(sock, remoteJid, msg, query); break; }
                 case "play":
-                case "ytplay": { if (!query) return reply(`Usage: ${CONFIG.PREFIX}play <youtube link or search query>`); await handlePlayCommand(sock, remoteJid, msg, query); break; }
+                case "ytplay": { if (!query) return reply(`Usage: ${dp()}play <youtube link or search query>`); await handlePlayCommand(sock, remoteJid, msg, query); break; }
                 case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); await reply(`🎶 Searching *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "music": { if (!query) return reply(`Usage: music <song name>`); await reply(`🎼 Fetching music for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "video": { if (!query) return reply(`Usage: video <query>`); await reply(`🎬 Fetching video for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "video", query); break; }
@@ -2036,8 +2350,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`✨ *Emoji Mix:* ${parts[0]} + ${parts[1]} = 🎭`);
                     break;
                 }
-                default:
+                default: {
+                    const extra = EXTRA.get(cmd);
+                    if (!extra) break;
+                    const out = extra.run(query);
+                    await reply(out ? String(out).slice(0, 4000) : `Usage: ${dp()}${cmd} ${extra.usage}`);
                     break;
+                }
             }
         }
     });
