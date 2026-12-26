@@ -2086,3 +2086,4 @@ process.once("SIGINT", shutdown);
 startHealthServer();
 printLedBanner(0, "BOOTING");
 startBot();
+ 
