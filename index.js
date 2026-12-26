@@ -992,7 +992,7 @@ function menu2CardText(title, list) {
 }
 
 function singleMenuCards() {
-    return MENU2_CARDS.map(([title, list]) => [title, title === "MAIN" ? [...list, "menutable", "cat"] : list]);
+    return MENU2_CARDS.map(([title, list]) => [title, title === "MAIN" ? [...list, "menutable", "menulist", "cat"] : list]);
 }
 
 async function sendCarouselMenu(sock, jid) {
@@ -1075,6 +1075,34 @@ async function sendMenu2List(sock, jid, userName) {
         try { await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption }); }
         catch { await sock.sendMessage(jid, { text: caption }); }
     }
+}
+
+// ===================== MENU2: NEON TREE STYLE =====================
+async function sendMenu2Neon(sock, jid, userName) {
+    const cats = allCategories();
+    const total = cats.reduce((n, c) => n + c.list.length, 0);
+    const hour = Number(new Date().toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }));
+    const greet = hour < 12 ? "🌅 Shubh Sakal" : hour < 17 ? "☀️ Shubh Dupar" : "🌙 Shubh Sandhya";
+    const sections = cats.map((c) => [
+        `⟣ ${c.emoji} *${boldSans(c.title)}* ⟢`,
+        ...c.list.map((name, i) => `${i === c.list.length - 1 ? "╰" : "├"}┈➤ _${dp()}${smallCaps(name)}_`),
+    ].join("\n"));
+    const caption = [
+        `▰▱▰▱▰▱▰▱▰▱▰▱▰▱`,
+        `   💠 *${boldSans(CONFIG.BOT_NAME.toUpperCase())}* 💠`,
+        `▰▱▰▱▰▱▰▱▰▱▰▱▰▱`,
+        `${greet}, *${userName}*`,
+        "",
+        `> 👑 ${CONFIG.OWNER_NAME}`,
+        `> ⏱ ${formatUptime(Date.now() - startTime)}`,
+        `> 📶 ${settings.mode.toUpperCase()}  •  📦 ${total} cmds`,
+        "",
+        sections.join("\n\n"),
+        "",
+        `✦ ${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)} ✦`,
+    ].join("\n");
+    try { await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption }); }
+    catch { await sock.sendMessage(jid, { text: caption }); }
 }
 
 function menuTitle(page) {
@@ -1509,7 +1537,7 @@ const KNOWN_COMMANDS = new Set([
     "tts", "calc", "qr", "short", "quote", "q", "stats",
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
     "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
-    "menutable", "cat",
+    "menutable", "cat", "menulist",
 ]);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
@@ -1852,7 +1880,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "menu": { rotateAutoMenuIfEnabled(); await sendCarouselMenu(sock, remoteJid); break; }
-                case "menu2": { rotateAutoMenuIfEnabled(); await sendMenu2List(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menu2": { rotateAutoMenuIfEnabled(); await sendMenu2Neon(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menulist": { await sendMenu2List(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
                 case "menutable": {
                     if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
                     await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 1, title: menuTitle(1), text: buildMenu(), buttons: [{ id: "cmd_menu2", text: "📖 Menu V2" }, { id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }] });
