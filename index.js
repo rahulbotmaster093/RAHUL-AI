@@ -1049,7 +1049,7 @@ async function sendMenu2List(sock, jid, userName) {
         "",
         ...cats.map((c, i) => `${c.emoji} ${boldSans(String(i + 1).padStart(2, "0"))} │ ${c.title} (${c.list.length})`),
         "",
-        `👉 Button Click Hare *${dp()}cat 2* pathav`,
+        `👉 Buttons Click Hare`,
     ].join("\n");
     try {
         const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
@@ -1062,7 +1062,7 @@ async function sendMenu2List(sock, jid, userName) {
                 footer: { text: `${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)}` },
                 nativeFlowMessage: {
                     buttons: [
-                        { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Categorys", sections: [{ title: "COMMAND CATEGORIES", rows }] }) },
+                        { name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Category", sections: [{ title: "COMMAND CATEGORIES", rows }] }) },
                         quick("🏓 Ping", "ping"),
                         quick("⚙️ Settings", "settings"),
                     ],
@@ -1107,12 +1107,12 @@ async function sendMenu2Neon(sock, jid, userName) {
 
 function menuTitle(page) {
     const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands" }[page];
-    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
+    return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 click hare`;
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
     await buttonJs.send(sock, jid, quoted, {
-        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF sathi tap kara`,
+        title: `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings\n👇 ON/OFF click hare now`,
         text: (changed ? `✅ ${changed}\n\n` : "") + buildSettingsText(),
         buttons: buttonJs.buildSettingsButtons(settings),
     });
