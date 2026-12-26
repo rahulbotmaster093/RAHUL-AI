@@ -26,10 +26,10 @@ const CONFIG = {
     OWNER_NAME: "RAHUL MASTER",
     OWNER_NUMBER: "",
     PREFIX: ".",
-    MENU_IMAGE: "https://sam-cdn.zone.id/files/9bbEXsGeGi.jpg",
-    MENU_HEADER_IMAGE: "https://sam-cdn.zone.id/files/JrOBWN6WS4.jpg",
-    STARTUP_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
-    ALIVE_IMAGE: "https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg",
+    MENU_IMAGE: "https://sam-cdn.zone.id/files/zLYtbiKppG.jpg",
+    MENU_HEADER_IMAGE: "https://sam-cdn.zone.id/files/zLYtbiKppG.jpg",
+    STARTUP_IMAGE: "https://sam-cdn.zone.id/files/zLYtbiKppG.jpg",
+    ALIVE_IMAGE: "https://sam-cdn.zone.id/files/zLYtbiKppG.jpg",
     GITHUB_REPO: "rahulbotmaster093/RAHUL-AI",
     GITHUB_REPO_LABEL: "rahulbotmaster093/RAHUL'AI",
     GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || "").trim(),
@@ -135,6 +135,11 @@ function saveSettings(nextSettings) {
 }
 
 let settings = loadSettings();
+// Junya default image URL settings file madhe saved astil tar navin vapra
+const OLD_IMAGE_IDS = ["9bbEXsGeGi", "JrOBWN6WS4", "temp-1797953937430-n9m5f7"];
+for (const key of ["menuImage", "aliveImage"]) {
+    if (OLD_IMAGE_IDS.some((id) => String(settings[key] || "").includes(id))) settings[key] = DEFAULT_SETTINGS[key];
+}
 function syncConfigFromSettings() {
     if (settings.prefix) CONFIG.PREFIX = String(settings.prefix);
     if (settings.botName) CONFIG.BOT_NAME = String(settings.botName);
@@ -187,8 +192,6 @@ function menuButtons(page = 1) {
     const pages = {
         1: [
             { id: `${p}menu2`, text: "🎵 Media Commands" },
-            { id: `${p}menu3`, text: "🎛️ Control Commands" },
-            { id: `${p}menu4`, text: "⚡ Tool Commands" },
             { id: `${p}settings`, text: "⚙️ Settings" },
             { id: `${p}allcmd`, text: "📜 All Commands List" },
         ],
@@ -198,16 +201,6 @@ function menuButtons(page = 1) {
             cmd("mp3", "🎚️"), cmd("image", "🖼️"), cmd("logo", "✨"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
             back,
-        ],
-        3: [
-            cmd("settings", "⚙️"), cmd("mode public", "🌍"), cmd("mode private", "🔒"),
-            cmd("btnmode on", "🔘"), cmd("btnmode off", "🔢"), back,
-        ],
-        4: [
-            cmd("ping", "🏓"), cmd("ping2", "🛰️"), cmd("ping3", "🚀"), cmd("alive", "💚"),
-            cmd("theme", "🎨"), cmd("menustyle", "📐"), cmd("tts", "🗣️"), cmd("calc", "🧮"), cmd("qr", "🔳"),
-            cmd("short", "🔗"), cmd("quote", "💬"), cmd("stats", "📊"), cmd("dice", "🎲"), cmd("coin", "🪙"),
-            cmd("btnmode off", "🔢"), { id: `${p}allcmd`, text: "📜 All Commands List" }, back,
         ],
     };
     return pages[page];
@@ -265,8 +258,7 @@ function menuSections() {
     const row = (cmd, description) => ({ id: `${p}${cmd}`, title: `${p}${cmd}`, description });
     return [
         { title: "MENUS", rows: [
-            row("menu", "Main menu"), row("menu2", "Command deck"), row("menu3", "Category menu"),
-            row("menu4", "Tap menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
+            row("menu", "Main menu"), row("menu2", "Swipe card menu"), row("allcmd", "All commands list"), row("status", "Status reply info"),
             row("alive", "Bot alive status"), row("theme", "100 menu themes + default"), row("menustyle", "Menu layout style"),
         ] },
         { title: "SETTINGS", rows: [
@@ -534,7 +526,8 @@ function runCmd(bin, args, timeoutMs = 45000) {
             if (!done) { done = true; try { proc.kill("SIGKILL"); } catch {} resolve(null); }
         }, timeoutMs);
         proc.stdout.on("data", (d) => out.push(d));
-        proc.on("error", () => { if (!done) { done = true; clearTimeout(timer); resolve(null); } });
+        proc.stderr.resume();
+        proc.on("error", (err) => { console.log(`[CMD] ${bin} chalu zala nahi:`, err?.message || err); if (!done) { done = true; clearTimeout(timer); resolve(null); } });
         proc.on("close", (code) => {
             if (done) return;
             done = true;
@@ -868,7 +861,7 @@ async function sendBoxMenu(sock, jid, userName) {
         `👥 *Users:* ${knownUsers.size}`,
     ].join("\n");
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle"]],
+        ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "theme", "menustyle"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart"]],
@@ -885,7 +878,7 @@ async function sendTableMenu(sock, jid, userName) {
     if (["text", "image", "card", "big", "small"].includes(settings.menuStyle)) return sendBoxMenu(sock, jid, userName);
     const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
-        ["GENERAL", ["menu", "menu2", "menu3", "menu4", "allcmd", "status", "alive", "theme", "menustyle", "creact", "update", "restart"]],
+        ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "theme", "menustyle", "creact", "update", "restart"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
@@ -933,7 +926,7 @@ function buildMenu() {
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "menu3", "menu4", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "theme", "menustyle", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
@@ -947,7 +940,7 @@ function buildMenu2() {
     return [
         banner(),
         guide("GENERAL", [
-            ["menu / menu2 / menu3 / menu4", "Command menus"], ["allcmd", "All commands list"],
+            ["menu / menu2", "Command menus"], ["allcmd", "All commands list"],
             ["alive", "Alive status + image"], ["theme <default|1-100|random|list>", "Switch themes"],
             ["menustyle", "Menu layout"], ["settings", "Live ON/OFF toggles"],
             ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
@@ -965,24 +958,68 @@ function buildMenu2() {
     ].join("\n\n");
 }
 
-function buildMenu3(userName) {
-    const mb = (b) => Math.round(b / 1024 / 1024);
-    const t = getActiveTheme();
-    return [
-        banner(),
-        box("DASHBOARD", [`🙋 User : ${userName}`, `👑 Owner : ${CONFIG.OWNER_NAME}`, `🎨 Theme : ${t.name} (#${t.id}/100)`, `💾 Free RAM : ${mb(os.freemem())} / ${mb(os.totalmem())} MB`, `👥 Users : ${knownUsers.size}`]),
-        box("GENERAL", ["menu • menu2 • menu3 • menu4 • allcmd • alive • theme • menustyle"]),
-        box("MEDIA & DL", ["play • ytplay • song • music • video • yts2 • ytmp3 • ytmp4 • ymp4 • insta • fb • mp3 • tourl"]),
-        box("NEW TOOLS", ["tts • calc • qr • short • quote • dice • coin • fact • joke • base64 • hash • uuid • reverse • translate • password • bmi • age • emojimix • stats • image • logo • creact"]),
-    ].join("\n\n");
+// ===================== MENU2: SWIPE CARD (CAROUSEL) STYLE =====================
+const MENU2_CARDS = [
+    ["MAIN", ["menu", "menu2", "allcmd", "alive", "status", "owner", "jid", "uptime"]],
+    ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
+    ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr"]],
+    ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse"]],
+    ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time"]],
+    ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
+    ["SETTINGS", ["settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "theme", "menustyle"]],
+    ["AUTO", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm", "autovv", "automenu"]],
+    ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "restart"]],
+    ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
+];
+
+function smallCaps(text) {
+    const map = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
+    return String(text).replace(/[a-z]/gi, (c) => map[c.toLowerCase().charCodeAt(0) - 97]);
 }
 
-function buildMenu4() {
-    return [banner(), box("HELLO 👋", ["Khalcha button tap kara ani command chalva.", `📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}`])].join("\n\n");
+function menu2CardText(title, list) {
+    return [
+        `┌───⬟ ${smallCaps(title)} ${smallCaps("command list")} ⬟───`,
+        "",
+        ...list.map((c) => `│ ⬡ ${CONFIG.PREFIX}${smallCaps(c)}`),
+        "",
+        `│ ${smallCaps("total commands list")} : ${list.length}`,
+        "└────────────────⬟",
+    ].join("\n");
+}
+
+async function sendMenu2Carousel(sock, jid) {
+    try {
+        const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
+        const cards = MENU2_CARDS.map(([title, list]) => ({
+            header: { hasMediaAttachment: true, imageMessage },
+            body: { text: menu2CardText(title, list) },
+            footer: { text: `${smallCaps("powered by")}\n${smallCaps(CONFIG.OWNER_NAME)}` },
+            nativeFlowMessage: { buttons: [] },
+        }));
+        const message = proto.Message.fromObject({
+            interactiveMessage: {
+                body: { text: smallCaps(CONFIG.BOT_NAME) },
+                carouselMessage: { cards, messageVersion: 1 },
+            },
+        });
+        await sock.relayMessage(jid, message, {
+            additionalNodes: [{
+                tag: "biz",
+                attrs: {},
+                content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }],
+            }],
+        });
+    } catch (err) {
+        console.log("[MENU2] Carousel failed:", err?.message || err);
+        const caption = MENU2_CARDS.map(([title, list]) => menu2CardText(title, list)).join("\n\n");
+        try { await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption }); }
+        catch { await sock.sendMessage(jid, { text: caption }); }
+    }
 }
 
 function menuTitle(page) {
-    const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands", 3: "🎛️ Control Commands", 4: "⚡ Tool Commands" }[page];
+    const name = { 1: "🏠 Main Menu", 2: "🎵 Media Commands" }[page];
     return `⚡ ${CONFIG.BOT_NAME} ⚡\n${name}\n📶 ${settings.mode.toUpperCase()} · ⏱ ${formatUptime(Date.now() - startTime)}\n👇 Tap kara`;
 }
 
@@ -1122,21 +1159,32 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         }
     }
 
+    const tmpBase = path.join(os.tmpdir(), `rahul-yt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
     if (mode === "audio") {
-        const tmpMp3 = path.join(os.tmpdir(), `rahul-yt-${Date.now()}.mp3`);
-        const ok = await runCmd("yt-dlp", ["-x", "--audio-format", "mp3", "-o", tmpMp3, url], 60000);
+        const tmpMp3 = `${tmpBase}.mp3`;
+        const ok = await runCmd("yt-dlp", ["--no-playlist", "-x", "--audio-format", "mp3", "-o", `${tmpBase}.%(ext)s`, url], 120000);
         if (ok && fs.existsSync(tmpMp3)) {
             const buf = fs.readFileSync(tmpMp3);
             try { fs.unlinkSync(tmpMp3); } catch {}
             if (isValidAudioBuffer(buf, 1024)) return { buffer: buf, isAudio: true };
         }
     } else {
-        const tmpMp4 = path.join(os.tmpdir(), `rahul-yt-${Date.now()}.mp4`);
-        const ok = await runCmd("yt-dlp", ["-f", "best[ext=mp4]/best", "-o", tmpMp4, url], 60000);
+        const tmpMp4 = `${tmpBase}.mp4`;
+        const ok = await runCmd("yt-dlp", ["--no-playlist", "-f", "best[ext=mp4]/best", "-o", tmpMp4, url], 120000);
         if (ok && fs.existsSync(tmpMp4)) {
             const buf = fs.readFileSync(tmpMp4);
             try { fs.unlinkSync(tmpMp4); } catch {}
             if (isValidMediaBuffer(buf)) return { buffer: buf, isAudio: false };
+        }
+    }
+
+    // Shevatcha fallback: video worker API (audio sathi ffmpeg ne MP3)
+    if (/youtube\.com|youtu\.be/i.test(url)) {
+        const video = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video").catch(() => null);
+        if (video?.buffer) {
+            if (mode !== "audio") return { buffer: video.buffer, isAudio: false };
+            const mp3 = await transcodeToCleanMp3(video.buffer);
+            if (mp3) return { buffer: mp3, isAudio: true };
         }
     }
     return null;
@@ -1391,7 +1439,7 @@ function startKeepAlive() {
 }
 
 const KNOWN_COMMANDS = new Set([
-    "connect", "menu", "menu2", "menu3", "menu4", "btnmode", "status",
+    "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber",
     "autostatusview", "alwaysonline", "autodl", "autoreact", "autobgm",
@@ -1418,6 +1466,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
             if (type !== "notify") continue;
 
+            const tapNode = unwrapMessageNode(msg.message);
+            const isButtonReply = Boolean(tapNode?.buttonsResponseMessage || tapNode?.templateButtonReplyMessage || tapNode?.interactiveResponseMessage);
             const isTap = Boolean(msg.message.pollUpdateMessage);
             if (isTap) {
                 const id = readPollTap(sock, msg);
@@ -1470,8 +1520,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             const buttonMap = {
                 cmd_menu: `${CONFIG.PREFIX}menu`, cmd_menu2: `${CONFIG.PREFIX}menu2`, cmd_ping: `${CONFIG.PREFIX}ping`,
-                cmd_ping2: `${CONFIG.PREFIX}ping2`, cmd_menu3: `${CONFIG.PREFIX}menu3`, cmd_settings: `${CONFIG.PREFIX}settings`,
-                cmd_menu4: `${CONFIG.PREFIX}menu4`,
+                cmd_ping2: `${CONFIG.PREFIX}ping2`, cmd_settings: `${CONFIG.PREFIX}settings`,
             };
             const body = buttonMap[rawBody] || rawBody;
 
@@ -1520,13 +1569,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const candidateText = hasPrefix ? body.slice(CONFIG.PREFIX.length).trim() : body.trim();
             const [cmdRaw, ...args] = candidateText.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
-            if (cmd === "menu" && /^[234]$/.test(args[0] || "")) cmd += args[0];
+            if (cmd === "menu" && args[0] === "2") cmd += args[0];
 
-            if (settings.noprefix) {
-                if (hasPrefix && !isTap && !buttonMap[rawBody]) continue;
-            } else {
-                if (!hasPrefix) continue;
-            }
+            // NoPrefix ON: prefix sobat/shivay donhi chalel. OFF: prefix lagel (button tap sodun).
+            if (!settings.noprefix && !hasPrefix && !isButtonReply) continue;
 
             if (settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
@@ -1746,14 +1792,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 1, title: menuTitle(1), text: buildMenu(), buttons: [{ id: "cmd_menu2", text: "📖 Menu V2" }, { id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }] });
                     break;
                 }
-                case "menu2": { rotateAutoMenuIfEnabled(); await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 2, title: menuTitle(2), text: buildMenu2(), buttons: [{ id: "cmd_menu", text: "✦ Menu V1" }, { id: "cmd_settings", text: "⚙️ Settings" }] }); break; }
-                case "menu3": {
-                    rotateAutoMenuIfEnabled();
-                    if (settings.buttons && await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
-                    await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 3, title: menuTitle(3), text: buildMenu3(msg.pushName || senderJid.split("@")[0]), buttons: [{ id: "cmd_menu", text: "✦ Menu V1" }, { id: "cmd_settings", text: "⚙️ Settings" }] });
-                    break;
-                }
-                case "menu4": { rotateAutoMenuIfEnabled(); await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 4, title: menuTitle(4), text: buildMenu4(), buttons: [{ id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }] }); break; }
+                case "menu2": { rotateAutoMenuIfEnabled(); await sendMenu2Carousel(sock, remoteJid); break; }
                 case "btnmode": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: btnmode on | off`);
@@ -1872,218 +1911,4 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
                         const data = await r.json();
                         await reply(r.ok && data?.code ? `🔐 *PAIR CODE:* *${data.code}*` : `❌ ${data?.error || "Failed"}`);
-                    } catch (err) { await reply(`❌ Pair API error: ${err?.message || "error"}`); }
-                    break;
-                }
-                case "tts": {
-                    if (!query) return reply(`Usage: tts <text>`);
-                    const buf = await fetchTtsAudioBuffer(query);
-                    if (!buf) return reply("❌ TTS audio generate jhala nahi.");
-                    await sock.sendMessage(remoteJid, { audio: buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
-                    break;
-                }
-                case "calc": {
-                    if (!query) return reply(`Usage: calc 2+2*5`);
-                    const cleanExpr = query.replace(/[^0-9+\-*/().%\s]/g, "");
-                    if (!cleanExpr.trim()) return reply("❌ Invalid expression.");
-                    try {
-                        const val = Function(`"use strict"; return (${cleanExpr});`)();
-                        await reply(`🧮 *${cleanExpr}* = *${val}*`);
-                    } catch { await reply("❌ Math error."); }
-                    break;
-                }
-                case "qr": {
-                    if (!query) return reply(`Usage: qr <text or url>`);
-                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&data=${encodeURIComponent(query)}`;
-                    try { await sock.sendMessage(remoteJid, { image: { url: qrUrl }, caption: `🔳 *QR:* ${query}` }, { quoted: msg }); } catch { await reply("❌ QR failed."); }
-                    break;
-                }
-                case "short": {
-                    const url = extractFirstUrl(query);
-                    if (!url) return reply(`Usage: short <url>`);
-                    try {
-                        const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(url)}`);
-                        const shortUrl = (await r.text()).trim();
-                        await reply(shortUrl.startsWith("http") ? `🔗 *Short URL:* ${shortUrl}` : "❌ Shorten failed.");
-                    } catch { await reply("❌ Shortener error."); }
-                    break;
-                }
-                case "quote":
-                case "q": {
-                    const quotes = [
-                        "Consistency beats motivation every single day.",
-                        "Build in silence, let your results make the noise.",
-                        "Small progress each day adds up to big results.",
-                    ];
-                    await reply(`💬 *${quotes[Math.floor(Math.random() * quotes.length)]}*`);
-                    break;
-                }
-                case "dice": { await reply(`🎲 Rolled: *${Math.floor(Math.random() * 6) + 1}*`); break; }
-                case "coin": { await reply(`🪙 Flipped: *${Math.random() < 0.5 ? "Heads" : "Tails"}*`); break; }
-                case "fact": {
-                    const facts = ["Honey never spoils.", "Octopuses have three hearts.", "Bananas are berries, strawberries are not."];
-                    await reply(`💡 *Fact:* ${facts[Math.floor(Math.random() * facts.length)]}`);
-                    break;
-                }
-                case "joke": {
-                    const jokes = ["Why do programmers prefer dark mode? Because light attracts bugs.", "I told my computer I needed a break, and it froze."];
-                    await reply(`😂 *Joke:* ${jokes[Math.floor(Math.random() * jokes.length)]}`);
-                    break;
-                }
-                case "base64": {
-                    if (!query) return reply("Usage: base64 encode|decode <text>");
-                    const [mode, ...rest] = query.split(/\s+/);
-                    const text = rest.join(" ");
-                    if (!text) return reply("Usage: base64 encode|decode <text>");
-                    if (mode?.toLowerCase() === "decode") await reply(Buffer.from(text, "base64").toString("utf8"));
-                    else await reply(Buffer.from(text, "utf8").toString("base64"));
-                    break;
-                }
-                case "hash": {
-                    if (!query) return reply("Usage: hash <text>");
-                    await reply(`🔐 SHA256: \`${crypto.createHash("sha256").update(query).digest("hex")}\``);
-                    break;
-                }
-                case "uuid": { await reply(`🆔 \`${crypto.randomUUID()}\``); break; }
-                case "reverse": {
-                    if (!query) return reply("Usage: reverse <text>");
-                    await reply(query.split("").reverse().join(""));
-                    break;
-                }
-                case "translate":
-                case "tr": {
-                    const targetLang = (args[0] || "").toLowerCase();
-                    const text = args.slice(1).join(" ").trim();
-                    if (!targetLang || !text) return reply("Usage: translate <lang> <text> (e.g. translate mr hello)");
-                    try {
-                        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=auto|${encodeURIComponent(targetLang)}`);
-                        const j = await r.json();
-                        const out = j?.responseData?.translatedText || "";
-                        await reply(out ? `🌐 *Translated (${targetLang}):* ${out}` : "❌ Translation failed.");
-                    } catch { await reply("❌ Translation error."); }
-                    break;
-                }
-                case "password":
-                case "pass": {
-                    const len = Math.max(6, Math.min(32, Number(args[0]) || 12));
-                    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*";
-                    const bytes = crypto.randomBytes(len);
-                    let pass = "";
-                    for (let i = 0; i < len; i++) pass += chars[bytes[i] % chars.length];
-                    await reply(`🔑 *Password:* \`${pass}\``);
-                    break;
-                }
-                case "bmi": {
-                    const kg = Number(args[0]); const cm = Number(args[1]);
-                    if (!kg || !cm) return reply("Usage: bmi <kg> <cm> (e.g. bmi 70 175)");
-                    const m = cm / 100;
-                    const bmi = (kg / (m * m)).toFixed(1);
-                    await reply(`⚖️ *BMI:* *${bmi}*`);
-                    break;
-                }
-                case "age": {
-                    const dob = new Date(args[0] || "");
-                    if (Number.isNaN(dob.getTime())) return reply("Usage: age YYYY-MM-DD");
-                    const now = new Date();
-                    let years = now.getFullYear() - dob.getFullYear();
-                    const m = now.getMonth() - dob.getMonth();
-                    if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) years--;
-                    await reply(`🎂 *Age:* *${years}* years`);
-                    break;
-                }
-                case "emojimix": {
-                    const parts = query.split(/\s+/);
-                    if (parts.length < 2) return reply("Usage: emojimix 😂 🔥");
-                    await reply(`✨ *Emoji Mix:* ${parts[0]} + ${parts[1]} = 🎭`);
-                    break;
-                }
-                default:
-                    break;
-            }
-        }
-    });
-}
-
-// ===================== MAIN SOCKET =====================
-async function startBot() {
-    if (isStarting) return;
-    isStarting = true;
-    try {
-        await hydrateSessionFromEnv();
-        if (activeSock) {
-            try { activeSock.ev.removeAllListeners(); } catch {}
-            try { activeSock.ws?.close(); } catch {}
-            activeSock = null;
-        }
-        const { state, saveCreds } = await useMultiFileAuthState(CONFIG.AUTH_DIR);
-        let version;
-        try { ({ version } = await fetchLatestBaileysVersion()); } catch {}
-
-        const sock = makeWASocket({
-            ...(version ? { version } : {}),
-            auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
-            logger,
-            printQRInTerminal: false,
-            browser: Browsers.ubuntu("Chrome"),
-            markOnlineOnConnect: settings.alwaysonline,
-            syncFullHistory: false,
-            connectTimeoutMs: 60000,
-            defaultQueryTimeoutMs: 60000,
-            keepAliveIntervalMs: 25000,
-        });
-
-        activeSock = sock;
-        sock.ev.on("creds.update", saveCreds);
-
-        sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
-            if (sock !== activeSock) return;
-            if (connection === "open") {
-                isConnected = true; openedAt = Date.now(); isStarting = false; reconnectAttempts = 0;
-                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-                startKeepAlive();
-                printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
-                if (settings.alwaysonline) { try { await sock.sendPresenceUpdate("available"); } catch {} }
-                const ownerJid = normalizeJid(sock.user?.id || "");
-                if (claimStartupMessageSlot(ownerJid)) {
-                    const caption = [`🚀 *${CONFIG.BOT_NAME} IS ONLINE*`, `👑 Owner: ${CONFIG.OWNER_NAME}`, `🔹 Prefix: ${CONFIG.PREFIX}`, `⚙️ Mode: ${settings.mode.toUpperCase()}`].join("\n");
-                    try { await sock.sendMessage(ownerJid, { image: { url: CONFIG.STARTUP_IMAGE }, caption }); } catch { await sock.sendMessage(ownerJid, { text: caption }).catch(() => {}); }
-                    if (settings.buttons) await sendPollButtons(sock, ownerJid, menuButtons(1), `🚀 ${CONFIG.BOT_NAME} - Start Menu\n👇 Tap kara`).catch(() => {});
-                }
-            }
-            if (connection === "close") {
-                isConnected = false; isStarting = false;
-                const code = lastDisconnect?.error?.output?.statusCode ?? lastDisconnect?.error?.statusCode ?? null;
-                const loggedOut = code === DisconnectReason.loggedOut || code === 401;
-                printLedBanner(Math.floor(Date.now() / 1000) % 8, `RECONN-${code || "ERR"}`);
-                if (loggedOut) return;
-                if (openedAt && Date.now() - openedAt > 120000) conflictCount = 0;
-                openedAt = 0;
-                scheduleReconnect(code);
-            }
-        });
-
-        attachMessageHandlers(sock, { isExtra: false });
-    } catch (err) {
-        isStarting = false;
-        console.log("[BOOT] Error:", err?.message || err);
-        scheduleReconnect("boot");
-    }
-}
-
-process.on("uncaughtException", (err) => console.log("[UNCAUGHT]", err?.message || err));
-process.on("unhandledRejection", (err) => console.log("[UNHANDLED]", err?.message || err));
-
-function shutdown() {
-    shuttingDown = true;
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
-    try { activeSock?.ws?.close(); } catch {}
-    setTimeout(() => process.exit(0), 1000);
-}
-process.once("SIGTERM", shutdown);
-process.once("SIGINT", shutdown);
-
-startHealthServer();
-printLedBanner(0, "BOOTING");
-startBot();
- 
+                
