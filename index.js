@@ -930,7 +930,6 @@ function buildMenu() {
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
-        ...EXTRA_CATS.map((c) => box(`${c.emoji} ${c.title}`, cmds(c.list))),
     ].join("\n\n");
 }
 
@@ -958,243 +957,6 @@ function buildMenu2() {
         ]),
     ].join("\n\n");
 }
-
-// ===================== EXTRA COMMANDS PACK =====================
-const EXTRA = new Map();
-const EXTRA_CATS = [];
-function category(title, emoji) { const c = { title, emoji, list: [] }; EXTRA_CATS.push(c); return c; }
-function add(cat, name, usage, run) { EXTRA.set(name, { usage, run }); cat.list.push(name); }
-
-const toNum = (v) => { const n = Number(String(v).replace(/,/g, "")); return String(v).trim() && Number.isFinite(n) ? n : null; };
-const nums = (q) => { const a = q.split(/[\s,]+/).filter(Boolean).map(toNum); return a.length && a.every((n) => n !== null) ? a : null; };
-const fmt = (n) => (Number.isFinite(n) ? String(Number(n.toFixed(6))) : "Khup motha number");
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-
-// ---- unit converters
-const LENGTH = category("LENGTH", "📏");
-const WEIGHT = category("WEIGHT & TEMP", "⚖️");
-const MEASURE = category("MEASURE", "🧪");
-function conv(cat, a, b, from, to, f, back) {
-    for (const [x, y, ux, uy, fn] of [[a, b, from, to, f], [b, a, to, from, back]]) {
-        add(cat, `${x}2${y}`, "<number>", (q) => { const n = toNum(q); return n === null ? null : `${n} ${ux} = *${fmt(fn(n))} ${uy}*`; });
-    }
-}
-const ratio = (cat, a, b, from, to, k) => conv(cat, a, b, from, to, (n) => n * k, (n) => n / k);
-ratio(LENGTH, "km", "mile", "km", "mile", 0.621371);
-ratio(LENGTH, "m", "ft", "m", "ft", 3.28084);
-ratio(LENGTH, "cm", "inch", "cm", "inch", 0.393701);
-ratio(LENGTH, "ft", "inch", "ft", "inch", 12);
-ratio(LENGTH, "m", "cm", "m", "cm", 100);
-ratio(LENGTH, "km", "m", "km", "m", 1000);
-ratio(LENGTH, "cm", "mm", "cm", "mm", 10);
-ratio(LENGTH, "m", "yard", "m", "yard", 1.09361);
-ratio(WEIGHT, "kg", "lb", "kg", "lb", 2.20462);
-ratio(WEIGHT, "g", "oz", "g", "oz", 0.035274);
-ratio(WEIGHT, "kg", "g", "kg", "g", 1000);
-ratio(WEIGHT, "ton", "kg", "ton", "kg", 1000);
-ratio(WEIGHT, "tola", "g", "tola", "g", 11.6638);
-ratio(WEIGHT, "quintal", "kg", "quintal", "kg", 100);
-conv(WEIGHT, "c", "f", "°C", "°F", (n) => n * 9 / 5 + 32, (n) => (n - 32) * 5 / 9);
-conv(WEIGHT, "c", "k", "°C", "K", (n) => n + 273.15, (n) => n - 273.15);
-ratio(MEASURE, "l", "ml", "L", "ml", 1000);
-ratio(MEASURE, "gallon", "l", "US gallon", "L", 3.78541);
-ratio(MEASURE, "acre", "guntha", "acre", "guntha", 40);
-ratio(MEASURE, "hectare", "acre", "hectare", "acre", 2.47105);
-ratio(MEASURE, "kmh", "mph", "km/h", "mph", 0.621371);
-ratio(MEASURE, "gb", "mb", "GB", "MB", 1024);
-ratio(MEASURE, "mb", "kb", "MB", "KB", 1024);
-ratio(MEASURE, "hr", "min", "hr", "min", 60);
-ratio(MEASURE, "day", "hr", "day", "hr", 24);
-ratio(MEASURE, "min", "sec", "min", "sec", 60);
-ratio(MEASURE, "week", "day", "week", "day", 7);
-ratio(MEASURE, "year", "month", "year", "month", 12);
-ratio(MEASURE, "tb", "gb", "TB", "GB", 1024);
-ratio(MEASURE, "mile", "ft", "mile", "ft", 5280);
-
-// ---- text tools
-const TEXT = category("TEXT TOOLS", "🔤");
-const text = (name, fn) => add(TEXT, name, "<text>", (q) => (q ? fn(q) || null : null));
-const words = (q) => q.split(/\s+/).filter(Boolean);
-const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
-text("upper", (q) => q.toUpperCase());
-text("lower", (q) => q.toLowerCase());
-text("titlecase", (q) => words(q).map(cap).join(" "));
-text("camelcase", (q) => words(q).map((w, i) => (i ? cap(w) : w.toLowerCase())).join(""));
-text("snakecase", (q) => words(q).join("_").toLowerCase());
-text("kebabcase", (q) => words(q).join("-").toLowerCase());
-text("swapcase", (q) => [...q].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join(""));
-text("wordcount", (q) => `📝 Words: *${words(q).length}*`);
-text("charcount", (q) => `🔠 Characters: *${[...q].length}*`);
-text("vowels", (q) => `Vowels: *${(q.match(/[aeiou]/gi) || []).length}*`);
-text("palindrome", (q) => { const s = q.toLowerCase().replace(/[^a-z0-9]/g, ""); return s ? (s === [...s].reverse().join("") ? "✅ Palindrome aahe" : "❌ Palindrome nahi") : null; });
-text("shufflewords", (q) => words(q).sort(() => Math.random() - 0.5).join(" "));
-text("sortwords", (q) => words(q).sort((a, b) => a.localeCompare(b)).join(" "));
-text("uniquewords", (q) => [...new Set(words(q))].join(" "));
-text("reversewords", (q) => words(q).reverse().join(" "));
-text("clap", (q) => words(q).join(" 👏 "));
-text("spaced", (q) => [...q].join(" "));
-text("nospace", (q) => q.replace(/\s+/g, ""));
-text("mock", (q) => [...q].map((c, i) => (i % 2 ? c.toUpperCase() : c.toLowerCase())).join(""));
-text("leet", (q) => q.replace(/[aeiost]/gi, (c) => ({ a: "4", e: "3", i: "1", o: "0", s: "5", t: "7" }[c.toLowerCase()])));
-
-// ---- fancy fonts
-const FONTS = category("FANCY FONTS", "✨");
-const styled = (upper, lower, digit, holes = {}) => (q) => [...q].map((c) => {
-    if (holes[c]) return holes[c];
-    const n = c.charCodeAt(0);
-    if (upper && n >= 65 && n <= 90) return String.fromCodePoint(upper + n - 65);
-    if (lower && n >= 97 && n <= 122) return String.fromCodePoint(lower + n - 97);
-    if (digit && n >= 48 && n <= 57) return String.fromCodePoint(digit + n - 48);
-    return c;
-}).join("");
-const font = (name, fn) => add(FONTS, name, "<text>", (q) => (q ? fn(q) : null));
-font("bold", styled(0x1d5d4, 0x1d5ee, 0x1d7ec));
-font("italic", styled(0x1d608, 0x1d622));
-font("bolditalic", styled(0x1d63c, 0x1d656));
-font("serifbold", styled(0x1d400, 0x1d41a, 0x1d7ce));
-font("script", styled(0x1d4d0, 0x1d4ea));
-font("gothic", styled(0x1d56c, 0x1d586));
-font("monofont", styled(0x1d670, 0x1d68a, 0x1d7f6));
-font("doublestruck", styled(0x1d538, 0x1d552, 0x1d7d8, { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" }));
-font("fullwidth", styled(0xff21, 0xff41, 0xff10));
-font("bubble", styled(0x24b6, 0x24d0));
-font("squarefont", (q) => styled(0x1f130, 0, 0)(q.toUpperCase()));
-font("smallcaps", (q) => { const m = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ"; return q.replace(/[a-z]/gi, (c) => m[c.toLowerCase().charCodeAt(0) - 97]); });
-font("strike", (q) => [...q].map((c) => c + "\u0336").join(""));
-font("underline", (q) => [...q].map((c) => c + "\u0332").join(""));
-font("upside", (q) => { const m = { a: "ɐ", b: "q", c: "ɔ", d: "p", e: "ǝ", f: "ɟ", g: "ƃ", h: "ɥ", i: "ᴉ", j: "ɾ", k: "ʞ", m: "ɯ", n: "u", p: "d", q: "b", r: "ɹ", t: "ʇ", u: "n", v: "ʌ", w: "ʍ", y: "ʎ" }; return [...q.toLowerCase()].reverse().map((c) => m[c] || c).join(""); });
-
-// ---- codes
-const CODES = category("CODE & SECURITY", "🔐");
-const code = (name, fn) => add(CODES, name, "<text>", (q) => (q ? fn(q) || null : null));
-const MORSE = { a: ".-", b: "-...", c: "-.-.", d: "-..", e: ".", f: "..-.", g: "--.", h: "....", i: "..", j: ".---", k: "-.-", l: ".-..", m: "--", n: "-.", o: "---", p: ".--.", q: "--.-", r: ".-.", s: "...", t: "-", u: "..-", v: "...-", w: ".--", x: "-..-", y: "-.--", z: "--..", 0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----." };
-code("morse", (q) => [...q.toLowerCase()].map((c) => (c === " " ? "/" : MORSE[c] || "")).filter(Boolean).join(" "));
-code("unmorse", (q) => q.split(/\s+/).map((s) => (s === "/" ? " " : Object.keys(MORSE).find((k) => MORSE[k] === s) || "")).join(""));
-code("binary", (q) => [...Buffer.from(q)].map((b) => b.toString(2).padStart(8, "0")).join(" "));
-code("unbinary", (q) => (/^[01\s]+$/.test(q) ? Buffer.from(q.trim().split(/\s+/).map((b) => parseInt(b, 2))).toString() : null));
-code("hexencode", (q) => Buffer.from(q).toString("hex"));
-code("hexdecode", (q) => (/^[0-9a-f\s]+$/i.test(q) ? Buffer.from(q.replace(/\s/g, ""), "hex").toString() : null));
-code("urlencode", (q) => encodeURIComponent(q));
-code("urldecode", (q) => { try { return decodeURIComponent(q); } catch { return null; } });
-const rot = (q, k) => q.replace(/[a-z]/gi, (c) => { const base = c <= "Z" ? 65 : 97; return String.fromCharCode(((c.charCodeAt(0) - base + k) % 26) + base); });
-code("rot13", (q) => rot(q, 13));
-code("caesar", (q) => rot(q, 3));
-code("uncaesar", (q) => rot(q, 23));
-code("atbash", (q) => q.replace(/[a-z]/gi, (c) => { const base = c <= "Z" ? 65 : 97; return String.fromCharCode(base + 25 - (c.charCodeAt(0) - base)); }));
-for (const algo of ["md5", "sha1", "sha384", "sha512"]) code(algo, (q) => crypto.createHash(algo).update(q).digest("hex"));
-
-// ---- math
-const MATH = category("MATHS", "🧮");
-const math = (name, usage, count, fn) => add(MATH, name, usage, (q) => { const a = nums(q); return a && (count === 0 || a.length === count) ? fn(...a) : null; });
-const whole = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
-math("square", "<n>", 1, (n) => `${n}² = *${fmt(n * n)}*`);
-math("cube", "<n>", 1, (n) => `${n}³ = *${fmt(n ** 3)}*`);
-math("sqrt", "<n>", 1, (n) => (n < 0 ? null : `√${n} = *${fmt(Math.sqrt(n))}*`));
-math("cbrt", "<n>", 1, (n) => `∛${n} = *${fmt(Math.cbrt(n))}*`);
-math("power", "<a> <b>", 2, (a, b) => `${a}^${b} = *${fmt(a ** b)}*`);
-math("factorial", "<0-170>", 1, (n) => { if (!whole(n, 170)) return null; let r = 1n; for (let i = 2n; i <= BigInt(n); i++) r *= i; return `${n}! = *${r}*`; });
-math("fibonacci", "<1-100>", 1, (n) => { if (!whole(n, 100)) return null; const s = []; let a = 0n, b = 1n; for (let i = 0; i < n; i++) { s.push(a); [a, b] = [b, a + b]; } return s.join(", ") || null; });
-const isPrime = (n) => { if (n < 2) return false; for (let i = 2; i * i <= n; i++) if (n % i === 0) return false; return true; };
-math("isprime", "<n>", 1, (n) => (whole(n, 1e12) ? (isPrime(n) ? `✅ ${n} prime aahe` : `❌ ${n} prime nahi`) : null));
-math("primes", "<2-2000>", 1, (n) => (whole(n, 2000) ? Array.from({ length: n + 1 }, (_, i) => i).filter(isPrime).join(", ") || null : null));
-math("factors", "<n>", 1, (n) => { if (!whole(n, 1e12) || !n) return null; const lo = [], hi = []; for (let i = 1; i * i <= n; i++) if (n % i === 0) { lo.push(i); if (i !== n / i) hi.unshift(n / i); } return [...lo, ...hi].join(", "); });
-const gcd = (a, b) => (b ? gcd(b, a % b) : Math.abs(a));
-math("gcd", "<a> <b>", 2, (a, b) => (Number.isInteger(a) && Number.isInteger(b) ? `GCD = *${gcd(a, b)}*` : null));
-math("lcm", "<a> <b>", 2, (a, b) => (Number.isInteger(a) && Number.isInteger(b) && a && b ? `LCM = *${Math.abs(a * b) / gcd(a, b)}*` : null));
-math("percent", "<marks> <total>", 2, (a, b) => (b ? `*${fmt((a / b) * 100)}%*` : null));
-math("percentof", "<percent> <number>", 2, (a, b) => `${a}% of ${b} = *${fmt((a * b) / 100)}*`);
-math("average", "<numbers>", 0, (...a) => `Average = *${fmt(a.reduce((x, y) => x + y, 0) / a.length)}*`);
-math("total", "<numbers>", 0, (...a) => `Total = *${fmt(a.reduce((x, y) => x + y, 0))}*`);
-math("minimum", "<numbers>", 0, (...a) => `Min = *${Math.min(...a)}*`);
-math("maximum", "<numbers>", 0, (...a) => `Max = *${Math.max(...a)}*`);
-math("median", "<numbers>", 0, (...a) => { a.sort((x, y) => x - y); const m = a.length >> 1; return `Median = *${fmt(a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2)}*`; });
-math("padha", "<n>", 1, (n) => Array.from({ length: 10 }, (_, i) => `${n} × ${i + 1} = ${fmt(n * (i + 1))}`).join("\n"));
-math("circle", "<radius>", 1, (r) => `Area: *${fmt(Math.PI * r * r)}*\nParigh: *${fmt(2 * Math.PI * r)}*`);
-math("rectangle", "<length> <width>", 2, (l, w) => `Area: *${fmt(l * w)}*\nPerimeter: *${fmt(2 * (l + w))}*`);
-math("triangle", "<base> <height>", 2, (b, h) => `Area: *${fmt((b * h) / 2)}*`);
-
-// ---- money
-const MONEY = category("MONEY & NUMBERS", "💰");
-const money = (name, usage, count, fn) => add(MONEY, name, usage, (q) => { const a = nums(q); return a && a.length === count ? fn(...a) : null; });
-money("interest", "<amount> <rate%> <years>", 3, (p, r, t) => `Vyaj: *₹${fmt((p * r * t) / 100)}*\nEkun: *₹${fmt(p + (p * r * t) / 100)}*`);
-money("compound", "<amount> <rate%> <years>", 3, (p, r, t) => `Ekun: *₹${fmt(p * (1 + r / 100) ** t)}*`);
-money("emi", "<loan> <yearly rate%> <months>", 3, (p, r, n) => { const i = r / 1200; return p > 0 && n > 0 ? `EMI: *₹${fmt(Number((i ? (p * i * (1 + i) ** n) / ((1 + i) ** n - 1) : p / n).toFixed(2)))}*` : null; });
-money("discount", "<price> <off%>", 2, (p, d) => `Kimmat: *₹${fmt(p - (p * d) / 100)}* (bachat ₹${fmt((p * d) / 100)})`);
-money("gst", "<amount> <gst%>", 2, (p, g) => `GST: ₹${fmt((p * g) / 100)}\nTotal: *₹${fmt(p + (p * g) / 100)}*`);
-money("tip", "<bill> <tip%>", 2, (p, t) => `Total with tip: *₹${fmt(p + (p * t) / 100)}*`);
-money("splitbill", "<amount> <people>", 2, (p, n) => (n > 0 ? `Pratyeki: *₹${fmt(p / n)}*` : null));
-money("profit", "<cost> <selling>", 2, (c, s) => (c ? `${s >= c ? "Nafa" : "Tota"}: *₹${fmt(Math.abs(s - c))}* (${fmt((Math.abs(s - c) / c) * 100)}%)` : null));
-money("salary", "<monthly>", 1, (m) => `Varshik: *₹${fmt(m * 12)}*\nRoj (30 divas): ₹${fmt(Number((m / 30).toFixed(2)))}`);
-const ROMAN = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
-const toRoman = (n) => { let out = ""; for (const [v, s] of ROMAN) while (n >= v) { out += s; n -= v; } return out; };
-money("roman", "<1-3999>", 1, (n) => (whole(n, 3999) && n ? toRoman(n) : null));
-add(MONEY, "unroman", "<XIV>", (q) => { const s = q.toUpperCase(); let n = 0, i = 0; for (const [v, r] of ROMAN) while (s.startsWith(r, i)) { n += v; i += r.length; if (n > 3999) return null; } return s && i === s.length ? String(n) : null; });
-for (const [name, base] of [["bin", 2], ["oct", 8], ["hex", 16]]) {
-    money(`dec2${name}`, "<number>", 1, (n) => (Number.isSafeInteger(n) ? n.toString(base).toUpperCase() : null));
-    add(MONEY, `${name}2dec`, "<value>", (q) => { const d = "0123456789abcdef".slice(0, base); const s = q.toLowerCase(); return s && s.length <= 40 && [...s].every((c) => d.includes(c)) ? String(parseInt(s, base)) : null; });
-}
-
-// ---- date & world time
-const DATE = category("DATE & TIME", "🕒");
-const zone = (name, tz) => add(DATE, name, "", () => `🕒 *${tz.split("/").pop().replace("_", " ")}:* ${new Date().toLocaleString("en-IN", { timeZone: tz })}`);
-zone("timeindia", "Asia/Kolkata"); zone("timedubai", "Asia/Dubai"); zone("timelondon", "Europe/London"); zone("timenewyork", "America/New_York");
-zone("timetokyo", "Asia/Tokyo"); zone("timesydney", "Australia/Sydney"); zone("timeparis", "Europe/Paris"); zone("timesingapore", "Asia/Singapore");
-const IST = { timeZone: "Asia/Kolkata" };
-const todayIST = () => new Date(new Date().toLocaleDateString("en-CA", IST));
-const parseDate = (q) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(q)) return null; const d = new Date(q); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(q) ? d : null; };
-const dayName = (d) => d.toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" });
-add(DATE, "today", "", () => `📅 ${new Date().toLocaleDateString("en-IN", { ...IST, weekday: "long", day: "numeric", month: "long", year: "numeric" })}`);
-add(DATE, "weekday", "<YYYY-MM-DD>", (q) => { const d = parseDate(q); return d && `📅 ${q}: *${dayName(d)}*`; });
-add(DATE, "daysleft", "<YYYY-MM-DD>", (q) => { const d = parseDate(q); if (!d) return null; const n = Math.round((d - todayIST()) / 864e5); return n >= 0 ? `⏳ *${n}* divas baki` : `⌛ *${-n}* divas zale`; });
-add(DATE, "leapyear", "<year>", (q) => { const y = toNum(q); return Number.isInteger(y) ? ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? `✅ ${y} leap year aahe` : `❌ ${y} leap year nahi`) : null; });
-add(DATE, "newyear", "", () => { const t = todayIST(); return `🎆 Navin varshala *${Math.round((Date.UTC(t.getUTCFullYear() + 1, 0, 1) - t) / 864e5)}* divas baki`; });
-
-// ---- games
-const GAMES = category("GAMES", "🎮");
-const game = (name, usage, run) => add(GAMES, name, usage, run);
-game("8ball", "<question>", (q) => q && `🎱 ${pick(["Ho nakki!", "Nahi vatat.", "Thoda thamb.", "Shakyata aahe.", "Parat vichar.", "100% ho!"])}`);
-game("rps", "rock|paper|scissors", (q) => { const o = ["rock", "paper", "scissors"]; const me = q.toLowerCase(); if (!o.includes(me)) return null; const bot = pick(o); return `Tu: ${me}\nBot: ${bot}\n*${me === bot ? "Draw" : (o.indexOf(me) - o.indexOf(bot) + 3) % 3 === 1 ? "Tu jinklas 🎉" : "Bot jinkla 🤖"}*`; });
-game("toss", "", () => `🪙 *${pick(["Chhapa", "Kata"])}*`);
-game("slot", "", () => { const r = [0, 1, 2].map(() => pick(["🍒", "🍋", "⭐", "💎"])); return `🎰 ${r.join(" | ")}\n${new Set(r).size === 1 ? "JACKPOT 🎉" : "Parat try kar"}`; });
-game("card", "", () => `🃏 ${pick(["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"])}${pick(["♠", "♥", "♦", "♣"])}`);
-game("randnum", "<min> <max>", (q) => { const a = nums(q); return a && a.length === 2 && a.every(Number.isSafeInteger) && a[0] <= a[1] ? `🔢 *${rand(a[0], a[1])}*` : null; });
-game("choose", "a, b, c", (q) => { const o = q.split(",").map((s) => s.trim()).filter(Boolean); return o.length > 1 ? `👉 *${pick(o)}*` : null; });
-game("teams", "<names with space>", (q) => { const n = q.split(/[\s,]+/).filter(Boolean).sort(() => Math.random() - 0.5); return n.length > 1 ? `🔵 ${n.filter((_, i) => i % 2 === 0).join(", ")}\n🔴 ${n.filter((_, i) => i % 2).join(", ")}` : null; });
-game("rate", "<anything>", (q) => q && `⭐ ${q}: *${rand(6, 10)}/10*`);
-game("luck", "", () => `🍀 Aajche luck: *${rand(40, 100)}%*`);
-game("luckycolor", "", () => `🎨 Lucky color: *${pick(["Lal", "Nila", "Hirva", "Pivla", "Gulabi", "Pandhra", "Kesari", "Jambhla"])}*`);
-game("luckynumber", "", () => `🔢 Lucky number: *${rand(1, 99)}*`);
-game("password4", "", () => `🔢 PIN: *${String(crypto.randomInt(10000)).padStart(4, "0")}*`);
-game("randcolor", "", () => `🎨 #${crypto.randomBytes(3).toString("hex").toUpperCase()}`);
-
-// ---- fun messages
-const FUN = category("FUN MESSAGES", "😄");
-const say = (name, list) => add(FUN, name, "", () => pick(list));
-say("truth", ["🤔 Truth: Tujhi sarvat vait savay kontee?", "🤔 Truth: Shevatcha khota kadhi bollas?", "🤔 Truth: Lahanpani kay vhaycha hota?"]);
-say("dare", ["😈 Dare: 30 second mimicry kar.", "😈 Dare: Ek gaana gaun voice note pathav.", "😈 Dare: Mitrala kautukacha message pathav."]);
-say("wyr", ["⚖️ Chaha ki coffee?", "⚖️ Dongar ki samudra?", "⚖️ Udaycha shakti ki adrushya honyachi?"]);
-say("riddle", ["🧩 Jitka kadhal titka motha hoto? (Khadda)", "🧩 Daat aahet pan chavat nahi? (Kangva)", "🧩 Pani pyayla ki marte? (Aag)"]);
-say("suvichar", ["🌼 Prayatna karnaryala harnyachi bhiti nasते.", "🌼 Aajchi mehnat udyacha anand.", "🌼 Shant man, yogya nirnay."]);
-say("vinod", ["😂 Guruji: Homework kuthe? Bandya: Cloud var, paus padla ki yeil.", "😂 Aai: Phone thev! Mi: Charging la thevto, mazya hatat.", "😂 Doctor: Vyayam karta? Patient: Ho, roj alarm band karto."]);
-say("motivate", ["🔥 Aaj suru kar, parfect nantar.", "🔥 Lahan paul pan pudhech nete.", "🔥 Thak, pan thambu nako."]);
-say("compliment", ["💐 Tujha swabhav khup chaan aahe.", "💐 Tu mehnati aahes.", "💐 Tujhyamule vatavaran prasanna hote."]);
-say("goodmorning", ["🌅 Shubh sakal! Divas anandat javo."]);
-say("goodnight", ["🌙 Shubh ratri! Shant zhop."]);
-say("birthday", ["🎂 Vadhdivsachya hardik shubhechha!"]);
-say("anniversary", ["💞 Lagnachya vadhdivsachya shubhechha!"]);
-say("diwali", ["🪔 Shubh Deepawali!"]);
-say("gudhipadwa", ["🚩 Gudhi Padwyachya shubhechha!"]);
-say("ganpati", ["🙏 Ganpati Bappa Morya!"]);
-say("holi", ["🎨 Holi chya rangit shubhechha!"]);
-say("dasara", ["🌿 Dasaryachya shubhechha, sone ghya!"]);
-say("eid", ["🌙 Eid Mubarak!"]);
-say("christmas", ["🎄 Merry Christmas!"]);
-say("thankyou", ["🙏 Manapasun dhanyavad!"]);
-say("sorry", ["🙇 Maaf kar, chukun zala."]);
-say("bestofluck", ["🍀 Parikshesathi khup khup shubhechha!"]);
-say("getwell", ["🌻 Lavkar bare vha!"]);
-say("congrats", ["🎉 Hardik abhinandan!"]);
 
 // NoPrefix ON astana menu madhe "." dakhvaycha nahi
 function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
@@ -1230,20 +992,7 @@ function menu2CardText(title, list) {
 }
 
 function singleMenuCards() {
-    const all = new Map([...MENU2_CARDS, ...EXTRA_CATS.map((c) => [c.title, c.list]), ["MORE", ["menutable", "cat"]]]);
-    const layout = [
-        ["MAIN & SYSTEM", ["MAIN", "SYSTEM", "CONNECT", "MORE"]],
-        ["DOWNLOAD & MEDIA", ["DOWNLOAD", "SEARCH & AI", "CONVERT"]],
-        ["SETTINGS", ["SETTINGS", "AUTO"]],
-        ["TOOLS & CODE", ["TOOLS", "CODE & SECURITY"]],
-        ["TEXT & FONTS", ["TEXT TOOLS", "FANCY FONTS"]],
-        ["UNITS", ["LENGTH", "WEIGHT & TEMP"]],
-        ["MEASURE & TIME", ["MEASURE", "DATE & TIME"]],
-        ["MATHS & MONEY", ["MATHS", "MONEY & NUMBERS"]],
-        ["FUN & GAMES", ["FUN", "GAMES"]],
-        ["MESSAGES", ["FUN MESSAGES"]],
-    ];
-    return layout.map(([title, names]) => [title, names.flatMap((n) => all.get(n) || [])]);
+    return MENU2_CARDS.map(([title, list]) => [title, title === "MAIN" ? [...list, "menutable", "cat"] : list]);
 }
 
 async function sendCarouselMenu(sock, jid) {
@@ -1279,10 +1028,7 @@ const NATIVE_FLOW_NODES = [{
 
 function allCategories() {
     const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
-    return [
-        ...MENU2_CARDS.map(([title, list], i) => ({ title, emoji: icons[i], list })),
-        ...EXTRA_CATS,
-    ];
+    return singleMenuCards().map(([title, list], i) => ({ title, emoji: icons[i], list }));
 }
 
 function boldSans(value) {
@@ -1765,7 +1511,6 @@ const KNOWN_COMMANDS = new Set([
     "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
     "menutable", "cat",
 ]);
-for (const name of EXTRA.keys()) KNOWN_COMMANDS.add(name);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
 function attachMessageHandlers(sock, { isExtra = false } = {}) {
@@ -2363,13 +2108,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`✨ *Emoji Mix:* ${parts[0]} + ${parts[1]} = 🎭`);
                     break;
                 }
-                default: {
-                    const extra = EXTRA.get(cmd);
-                    if (!extra) break;
-                    const out = extra.run(query);
-                    await reply(out ? String(out).slice(0, 4000) : `Usage: ${dp()}${cmd} ${extra.usage}`);
+                default:
                     break;
-                }
             }
         }
     });
