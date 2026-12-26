@@ -85,5 +85,6 @@ termux-wake-lock
 set -a; . ./.env; set +a
 npm start
 ```
+```read -r -p "SESSION_ID: " SESSION_ID && export SESSION_ID PREFIX=. AUTO_READ_STATUS=true PORT=8000 && npm start```
 
-> ⚠️ `SESSION_ID` konalahi share karu naka.
+> ⚠️ `SESSION_ID` do not share your session id 
