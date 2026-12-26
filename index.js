@@ -1229,30 +1229,43 @@ function menu2CardText(title, list) {
     ].join("\n");
 }
 
+function singleMenuCards() {
+    const all = new Map([...MENU2_CARDS, ...EXTRA_CATS.map((c) => [c.title, c.list]), ["MORE", ["menutable", "cat"]]]);
+    const layout = [
+        ["MAIN & SYSTEM", ["MAIN", "SYSTEM", "CONNECT", "MORE"]],
+        ["DOWNLOAD & MEDIA", ["DOWNLOAD", "SEARCH & AI", "CONVERT"]],
+        ["SETTINGS", ["SETTINGS", "AUTO"]],
+        ["TOOLS & CODE", ["TOOLS", "CODE & SECURITY"]],
+        ["TEXT & FONTS", ["TEXT TOOLS", "FANCY FONTS"]],
+        ["UNITS", ["LENGTH", "WEIGHT & TEMP"]],
+        ["MEASURE & TIME", ["MEASURE", "DATE & TIME"]],
+        ["MATHS & MONEY", ["MATHS", "MONEY & NUMBERS"]],
+        ["FUN & GAMES", ["FUN", "GAMES"]],
+        ["MESSAGES", ["FUN MESSAGES"]],
+    ];
+    return layout.map(([title, names]) => [title, names.flatMap((n) => all.get(n) || [])]);
+}
+
 async function sendCarouselMenu(sock, jid) {
-    const extraCards = EXTRA_CATS.map((c) => [c.title, c.list]);
     try {
         const { imageMessage } = await prepareWAMessageMedia({ image: { url: CONFIG.MENU_IMAGE } }, { upload: sock.waUploadToServer });
-        const groups = [...MENU2_CARDS, ["MORE", ["menutable", "cat"]], ...extraCards];
-        // WhatsApp: ek carousel madhe jaast-jaast 10 cards
-        for (let start = 0; start < groups.length; start += 10) {
-            const cards = groups.slice(start, start + 10).map(([title, list]) => ({
-                header: { hasMediaAttachment: true, imageMessage },
-                body: { text: menu2CardText(title, list) },
-                footer: { text: `${smallCaps("powered by")}\n${smallCaps(CONFIG.OWNER_NAME)}` },
-                nativeFlowMessage: { buttons: [] },
-            }));
-            const message = proto.Message.fromObject({
-                interactiveMessage: {
-                    body: { text: smallCaps(CONFIG.BOT_NAME) },
-                    carouselMessage: { cards, messageVersion: 1 },
-                },
-            });
-            await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
-        }
+        // Sagle categories fakt 10 cards madhe, mhanje menu cha ekach message
+        const cards = singleMenuCards().map(([title, list]) => ({
+            header: { hasMediaAttachment: true, imageMessage },
+            body: { text: menu2CardText(title, list) },
+            footer: { text: `${smallCaps("powered by")}\n${smallCaps(CONFIG.OWNER_NAME)}` },
+            nativeFlowMessage: { buttons: [] },
+        }));
+        const message = proto.Message.fromObject({
+            interactiveMessage: {
+                body: { text: smallCaps(CONFIG.BOT_NAME) },
+                carouselMessage: { cards, messageVersion: 1 },
+            },
+        });
+        await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
     } catch (err) {
         console.log("[MENU] Carousel failed:", err?.message || err);
-        const caption = [...MENU2_CARDS, ...extraCards].map(([title, list]) => menu2CardText(title, list)).join("\n\n");
+        const caption = singleMenuCards().map(([title, list]) => menu2CardText(title, list)).join("\n\n");
         await sock.sendMessage(jid, { text: caption });
     }
 }
