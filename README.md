@@ -77,7 +77,7 @@ set -a; . ./.env; set +a
 npm start
 ```
 
-**Restart (Termux parat open kelyavar)**
+**Restart (Termux setup)**
 
 ```bash
 cd RAHUL-AI
