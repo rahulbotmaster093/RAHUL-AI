@@ -1911,4 +1911,218 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         const r = await fetch(`${CONFIG.PAIR_API_URL}?number=${encodeURIComponent(digits)}`);
                         const data = await r.json();
                         await reply(r.ok && data?.code ? `🔐 *PAIR CODE:* *${data.code}*` : `❌ ${data?.error || "Failed"}`);
-                
+                    } catch (err) { await reply(`❌ Pair API error: ${err?.message || "error"}`); }
+                    break;
+                }
+                case "tts": {
+                    if (!query) return reply(`Usage: tts <text>`);
+                    const buf = await fetchTtsAudioBuffer(query);
+                    if (!buf) return reply("❌ TTS audio generate jhala nahi.");
+                    await sock.sendMessage(remoteJid, { audio: buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                    break;
+                }
+                case "calc": {
+                    if (!query) return reply(`Usage: calc 2+2*5`);
+                    const cleanExpr = query.replace(/[^0-9+\-*/().%\s]/g, "");
+                    if (!cleanExpr.trim()) return reply("❌ Invalid expression.");
+                    try {
+                        const val = Function(`"use strict"; return (${cleanExpr});`)();
+                        await reply(`🧮 *${cleanExpr}* = *${val}*`);
+                    } catch { await reply("❌ Math error."); }
+                    break;
+                }
+                case "qr": {
+                    if (!query) return reply(`Usage: qr <text or url>`);
+                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&data=${encodeURIComponent(query)}`;
+                    try { await sock.sendMessage(remoteJid, { image: { url: qrUrl }, caption: `🔳 *QR:* ${query}` }, { quoted: msg }); } catch { await reply("❌ QR failed."); }
+                    break;
+                }
+                case "short": {
+                    const url = extractFirstUrl(query);
+                    if (!url) return reply(`Usage: short <url>`);
+                    try {
+                        const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(url)}`);
+                        const shortUrl = (await r.text()).trim();
+                        await reply(shortUrl.startsWith("http") ? `🔗 *Short URL:* ${shortUrl}` : "❌ Shorten failed.");
+                    } catch { await reply("❌ Shortener error."); }
+                    break;
+                }
+                case "quote":
+                case "q": {
+                    const quotes = [
+                        "Consistency beats motivation every single day.",
+                        "Build in silence, let your results make the noise.",
+                        "Small progress each day adds up to big results.",
+                    ];
+                    await reply(`💬 *${quotes[Math.floor(Math.random() * quotes.length)]}*`);
+                    break;
+                }
+                case "dice": { await reply(`🎲 Rolled: *${Math.floor(Math.random() * 6) + 1}*`); break; }
+                case "coin": { await reply(`🪙 Flipped: *${Math.random() < 0.5 ? "Heads" : "Tails"}*`); break; }
+                case "fact": {
+                    const facts = ["Honey never spoils.", "Octopuses have three hearts.", "Bananas are berries, strawberries are not."];
+                    await reply(`💡 *Fact:* ${facts[Math.floor(Math.random() * facts.length)]}`);
+                    break;
+                }
+                case "joke": {
+                    const jokes = ["Why do programmers prefer dark mode? Because light attracts bugs.", "I told my computer I needed a break, and it froze."];
+                    await reply(`😂 *Joke:* ${jokes[Math.floor(Math.random() * jokes.length)]}`);
+                    break;
+                }
+                case "base64": {
+                    if (!query) return reply("Usage: base64 encode|decode <text>");
+                    const [mode, ...rest] = query.split(/\s+/);
+                    const text = rest.join(" ");
+                    if (!text) return reply("Usage: base64 encode|decode <text>");
+                    if (mode?.toLowerCase() === "decode") await reply(Buffer.from(text, "base64").toString("utf8"));
+                    else await reply(Buffer.from(text, "utf8").toString("base64"));
+                    break;
+                }
+                case "hash": {
+                    if (!query) return reply("Usage: hash <text>");
+                    await reply(`🔐 SHA256: \`${crypto.createHash("sha256").update(query).digest("hex")}\``);
+                    break;
+                }
+                case "uuid": { await reply(`🆔 \`${crypto.randomUUID()}\``); break; }
+                case "reverse": {
+                    if (!query) return reply("Usage: reverse <text>");
+                    await reply(query.split("").reverse().join(""));
+                    break;
+                }
+                case "translate":
+                case "tr": {
+                    const targetLang = (args[0] || "").toLowerCase();
+                    const text = args.slice(1).join(" ").trim();
+                    if (!targetLang || !text) return reply("Usage: translate <lang> <text> (e.g. translate mr hello)");
+                    try {
+                        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=auto|${encodeURIComponent(targetLang)}`);
+                        const j = await r.json();
+                        const out = j?.responseData?.translatedText || "";
+                        await reply(out ? `🌐 *Translated (${targetLang}):* ${out}` : "❌ Translation failed.");
+                    } catch { await reply("❌ Translation error."); }
+                    break;
+                }
+                case "password":
+                case "pass": {
+                    const len = Math.max(6, Math.min(32, Number(args[0]) || 12));
+                    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*";
+                    const bytes = crypto.randomBytes(len);
+                    let pass = "";
+                    for (let i = 0; i < len; i++) pass += chars[bytes[i] % chars.length];
+                    await reply(`🔑 *Password:* \`${pass}\``);
+                    break;
+                }
+                case "bmi": {
+                    const kg = Number(args[0]); const cm = Number(args[1]);
+                    if (!kg || !cm) return reply("Usage: bmi <kg> <cm> (e.g. bmi 70 175)");
+                    const m = cm / 100;
+                    const bmi = (kg / (m * m)).toFixed(1);
+                    await reply(`⚖️ *BMI:* *${bmi}*`);
+                    break;
+                }
+                case "age": {
+                    const dob = new Date(args[0] || "");
+                    if (Number.isNaN(dob.getTime())) return reply("Usage: age YYYY-MM-DD");
+                    const now = new Date();
+                    let years = now.getFullYear() - dob.getFullYear();
+                    const m = now.getMonth() - dob.getMonth();
+                    if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) years--;
+                    await reply(`🎂 *Age:* *${years}* years`);
+                    break;
+                }
+                case "emojimix": {
+                    const parts = query.split(/\s+/);
+                    if (parts.length < 2) return reply("Usage: emojimix 😂 🔥");
+                    await reply(`✨ *Emoji Mix:* ${parts[0]} + ${parts[1]} = 🎭`);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    });
+}
+
+// ===================== MAIN SOCKET =====================
+async function startBot() {
+    if (isStarting) return;
+    isStarting = true;
+    try {
+        await hydrateSessionFromEnv();
+        if (activeSock) {
+            try { activeSock.ev.removeAllListeners(); } catch {}
+            try { activeSock.ws?.close(); } catch {}
+            activeSock = null;
+        }
+        const { state, saveCreds } = await useMultiFileAuthState(CONFIG.AUTH_DIR);
+        let version;
+        try { ({ version } = await fetchLatestBaileysVersion()); } catch {}
+
+        const sock = makeWASocket({
+            ...(version ? { version } : {}),
+            auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+            logger,
+            printQRInTerminal: false,
+            browser: Browsers.ubuntu("Chrome"),
+            markOnlineOnConnect: settings.alwaysonline,
+            syncFullHistory: false,
+            connectTimeoutMs: 60000,
+            defaultQueryTimeoutMs: 60000,
+            keepAliveIntervalMs: 25000,
+        });
+
+        activeSock = sock;
+        sock.ev.on("creds.update", saveCreds);
+
+        sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
+            if (sock !== activeSock) return;
+            if (connection === "open") {
+                isConnected = true; openedAt = Date.now(); isStarting = false; reconnectAttempts = 0;
+                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                startKeepAlive();
+                printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
+                if (settings.alwaysonline) { try { await sock.sendPresenceUpdate("available"); } catch {} }
+                const ownerJid = normalizeJid(sock.user?.id || "");
+                if (claimStartupMessageSlot(ownerJid)) {
+                    const caption = [`🚀 *${CONFIG.BOT_NAME} IS ONLINE*`, `👑 Owner: ${CONFIG.OWNER_NAME}`, `🔹 Prefix: ${CONFIG.PREFIX}`, `⚙️ Mode: ${settings.mode.toUpperCase()}`].join("\n");
+                    try { await sock.sendMessage(ownerJid, { image: { url: CONFIG.STARTUP_IMAGE }, caption }); } catch { await sock.sendMessage(ownerJid, { text: caption }).catch(() => {}); }
+                    if (settings.buttons) await sendPollButtons(sock, ownerJid, menuButtons(1), `🚀 ${CONFIG.BOT_NAME} - Start Menu\n👇 Tap kara`).catch(() => {});
+                }
+            }
+            if (connection === "close") {
+                isConnected = false; isStarting = false;
+                const code = lastDisconnect?.error?.output?.statusCode ?? lastDisconnect?.error?.statusCode ?? null;
+                const loggedOut = code === DisconnectReason.loggedOut || code === 401;
+                printLedBanner(Math.floor(Date.now() / 1000) % 8, `RECONN-${code || "ERR"}`);
+                if (loggedOut) return;
+                if (openedAt && Date.now() - openedAt > 120000) conflictCount = 0;
+                openedAt = 0;
+                scheduleReconnect(code);
+            }
+        });
+
+        attachMessageHandlers(sock, { isExtra: false });
+    } catch (err) {
+        isStarting = false;
+        console.log("[BOOT] Error:", err?.message || err);
+        scheduleReconnect("boot");
+    }
+}
+
+process.on("uncaughtException", (err) => console.log("[UNCAUGHT]", err?.message || err));
+process.on("unhandledRejection", (err) => console.log("[UNHANDLED]", err?.message || err));
+
+function shutdown() {
+    shuttingDown = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
+    try { activeSock?.ws?.close(); } catch {}
+    setTimeout(() => process.exit(0), 1000);
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+
+startHealthServer();
+printLedBanner(0, "BOOTING");
+startBot();
+ 
