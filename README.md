@@ -32,3 +32,58 @@
 [1] PAIR CODE button  →  SESSION_ID copy
 [2] DEPLOY KOYEB      →  SESSION_ID paste now
 [3] Deploy            →  Bot ONLINE ✅
+```
+
+---
+
+## 📱 Termux Deploy
+
+> Termux [F-Droid](https://f-droid.org/packages/com.termux/) varun install kara.
+
+**1. Packages install**
+
+```bash
+pkg update -y && pkg upgrade -y
+pkg install -y git nodejs-lts ffmpeg libwebp imagemagick nano
+```
+
+**2. Bot clone & install**
+
+```bash
+git clone https://github.com/rahulbotmaster093/RAHUL-AI
+cd RAHUL-AI
+npm install
+```
+
+**3. Config set**
+
+```bash
+nano .env
+```
+
+```env
+SESSION_ID=tumcha_session_id
+PREFIX=.
+AUTO_READ_STATUS=true
+PORT=8000
+```
+
+Save: `CTRL + O` → `Enter` → `CTRL + X`
+
+**4. Bot start**
+
+```bash
+set -a; . ./.env; set +a
+npm start
+```
+
+**Restart (Termux parat open kelyavar)**
+
+```bash
+cd RAHUL-AI
+termux-wake-lock
+set -a; . ./.env; set +a
+npm start
+```
+
+> ⚠️ `SESSION_ID` konalahi share karu naka.
