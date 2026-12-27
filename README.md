@@ -2,7 +2,7 @@
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F2027,50:2C5364,100:00C9FF&height=220&section=header&text=RAHUL%20AI&fontSize=70&fontColor=ffffff&animation=fadeIn&desc=WhatsApp%20Bot%20by%20RAHUL%20MASTER&descAlignY=68" width="100%" alt="RAHUL AI" />
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=3000&pause=800&color=00C9FF&center=true&vCenter=true&width=500&lines=Multi-Session+WhatsApp+Bot;Auto+Status+%2B+Media+Tools;Powered+by+Baileys" alt="Typing" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=3000&pause=800&color=00C9FF&center=true&vCenter=true&width=500&lines=Multi-Session+WhatsApp+Bot;Auto+Status+%2B+Media+Tools;Powered+By+Rahul+Master" alt="Typing" />
 
 <br><br>
 
