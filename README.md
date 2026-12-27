@@ -8,9 +8,12 @@
 
 <img src="https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg" alt="RAHUL AI Banner" width="85%" />
 
-<!-- Red & Blue Lighting Edge Animation below Banner -->
+<!-- Red & Blue Lighting Edge + Reliable Status Pills -->
 <img src="https://capsule-render.vercel.app/api?type=rect&color=0:FF003C,50:1200FF,100:00C9FF&height=8&section=footer&animation=twinkling" width="85%" alt="Red Blue Neon Edge" />
-<img src="https://readme-typing-svg.demolab.com?font=Orbitron&weight=700&size=15&duration=2400&pause=600&color=FF2A5F&center=true&vCenter=true&width=600&lines=⚡%20RED%20%26%20BLUE%20NEON%20CORE%20⚡;🔥%20RAHUL%20AI%20•%20ULTRA%20FAST%20BAILEYS%20🔥" alt="Neon Edge Text" />
+<br>
+<img src="https://img.shields.io/badge/RED%20%26%20BLUE-NEON%20CORE-FF003C?style=for-the-badge&labelColor=0A0F1C&logo=lightning&logoColor=00C9FF" alt="Neon Core" />
+<img src="https://img.shields.io/badge/BAILEYS-MULTI%20SESSION-00C9FF?style=for-the-badge&labelColor=0A0F1C&logo=whatsapp&logoColor=FF2A5F" alt="Baileys" />
+<br>
 <img src="https://capsule-render.vercel.app/api?type=rect&color=0:00C9FF,50:1200FF,100:FF003C&height=8&section=header&animation=twinkling" width="85%" alt="Blue Red Neon Edge" />
 
 <br><br>
