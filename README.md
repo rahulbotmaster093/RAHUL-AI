@@ -32,3 +32,63 @@
 [1] PAIR CODE button  →  SESSION_ID copy
 [2] DEPLOY KOYEB      →  SESSION_ID paste now
 [3] Deploy            →  Bot ONLINE ✅
+```
+
+---
+
+## 📱 Termux Deploy Setup (RAHUL AI)
+
+```text
+[1] PAIR CODE button  →  SESSION_ID copy
+[2] Termux open       →  Storage + Packages install
+[3] Repo clone        →  RAHUL-AI setup & npm install
+[4] .env / config     →  SESSION_ID, PREFIX, PORT set
+[5] Start bot         →  RAHUL AI ONLINE ✅
+```
+
+### Step 1: Termux Update & Packages
+```bash
+termux-setup-storage
+pkg update -y && pkg upgrade -y
+pkg install -y git nodejs-lts ffmpeg libwebp wget curl
+```
+
+### Step 2: Clone RAHUL AI & Install Dependencies
+```bash
+git clone [https://github.com/rahulbotmaster093/RAHUL-AI.git](https://github.com/rahulbotmaster093/RAHUL-AI.git)
+cd RAHUL-AI
+npm install
+```
+
+### Step 3: Set `SESSION_ID` & Config
+```bash
+cat > .env << 'EOF'
+SESSION_ID=your_session_id_here
+PREFIX=.
+AUTO_READ_STATUS=true
+PORT=8000
+EOF
+```
+
+### Step 4: Deploy / Start RAHUL AI Bot
+```bash
+npm start
+```
+
+### Step 5: Auto-Restart / Background Run (PM2)
+```bash
+npm i -g pm2
+pm2 start index.js --name rahul-ai
+pm2 save
+pm2 logs rahul-ai
+```
+
+### Update Bot Later
+```bash
+cd ~/RAHUL-AI
+git pull
+npm install
+pm2 restart rahul-ai
+```
+
+> ⚠️ **Note:** जर `index.js` ऐवजी वेगळी entry file असेल (उदा. `main.js` किंवा `server.js`), तर `package.json` मधील `scripts.start` तपासून तोच command वापरा.
