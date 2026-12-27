@@ -8,7 +8,7 @@
 
 <!-- Red & Blue Lighting Edge above Banner -->
 <img src="https://capsule-render.vercel.app/api?type=rect&color=0:FF003C,50:1200FF,100:00C9FF&height=8&section=footer&animation=twinkling" width="85%" alt="Red Blue Neon Edge Top" />
-<img src="https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg" alt="RAHUL AI Banner" width="85%" />
+<img src="https://sam-cdn.zone.id/files/004V5RZw8w.jpg" alt="RAHUL AI Banner" width="85%" />
 <img src="https://capsule-render.vercel.app/api?type=rect&color=0:00C9FF,50:1200FF,100:FF003C&height=8&section=header&animation=twinkling" width="85%" alt="Blue Red Neon Edge Bottom" />
 
 <br>
