@@ -21,7 +21,6 @@ import {
 } from "@whiskeysockets/baileys";
 
 // File upload rahili tar bot crash hou naye mhanun dynamic import
-const autovoice = await import("./autovoice.js").catch((e) => { console.log("[AUTOVOICE] autovoice.js load nahi:", e?.message || e); return null; });
 const updater = await import("./update.js").catch((e) => { console.log("[UPDATE] update.js load nahi:", e?.message || e); return null; });
 
 // ===================== CONFIG (RAHUL AI) =====================
