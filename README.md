@@ -18,12 +18,14 @@
   <img src="https://img.shields.io/badge/%F0%9F%9A%80_DEPLOY_KOYEB-6C47FF?style=for-the-badge&logo=koyeb&logoColor=white" height="45" alt="Deploy to Koyeb" />
 </a>
 &nbsp;&nbsp;
-<a href="https://vercel.com/new/import?b=main&framework=container&hasTrialAvailable=1&id=1507366863&import-source=import-suggestions&name=RAHUL-AI&owner=rahulbotmaster093&project-name=rahul-ai&provider=github&remainingProjects=1&s=https%3A%2F%2Fgithub.com%2Frahulbotmaster093%2FRAHUL-AI&teamSlug=rahul-f9f0&totalProjects=1&deploymentIds=dpl_28L1ehRUQdLmLw4yaUHsdzjoefEZ">
-  <img src="https://img.shields.io/badge/%E2%96%B2_DEPLOY_VERCEL-000000?style=for-the-badge&logo=vercel&logoColor=white" height="45" alt="Deploy to Vercel" />
-</a>
-&nbsp;&nbsp;
 <a href="https://rahul-ai-mini-bot.vercel.app/">
   <img src="https://img.shields.io/badge/%F0%9F%A4%96_RAHUL_AI_MINI-00D084?style=for-the-badge&logo=robot&logoColor=white" height="45" alt="RAHUL AI MINI" />
+</a>
+
+<br><br>
+
+<a href="https://vercel.com/new/import?b=main&framework=container&hasTrialAvailable=1&id=1507366863&import-source=import-suggestions&name=RAHUL-AI&owner=rahulbotmaster093&project-name=rahul-ai&provider=github&remainingProjects=1&s=https%3A%2F%2Fgithub.com%2Frahulbotmaster093%2FRAHUL-AI&teamSlug=rahul-f9f0&totalProjects=1&deploymentIds=dpl_28L1ehRUQdLmLw4yaUHsdzjoefEZ">
+  <img src="https://img.shields.io/badge/DEPLOY%20TO%20VERCEL-0A0F1C?style=for-the-badge&logo=vercel&logoColor=00C9FF&labelColor=0F2027" height="48" alt="Deploy to Vercel" />
 </a>
 
 </div>
@@ -33,6 +35,6 @@
 ## ⚡ Quick Start
 
 ```text
-[1] PAIR CODE button  →  SESSION_ID copy
+[1] PAIR CODE button        →  SESSION_ID copy
 [2] DEPLOY KOYEB / VERCEL  →  SESSION_ID paste now
-[3] Deploy            →  Bot ONLINE ✅
+[3] Deploy                  →  Bot ONLINE ✅
