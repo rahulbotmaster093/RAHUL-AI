@@ -621,6 +621,96 @@ function convertVideoToMp3(inputBuffer) {
     });
 }
 
+// ===================== WHATSAPP VIDEO FIX + UPLOAD HOSTS =====================
+// WhatsApp plays only H.264 + AAC MP4. Returns null for a broken / non-video file.
+function toWhatsAppMp4(input) {
+    return new Promise((resolve) => {
+        if (!Buffer.isBuffer(input) || input.length < 4096) return resolve(null);
+        const base = path.join(os.tmpdir(), `rahul-wa-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`);
+        const out = `${base}.mp4`;
+        const clean = () => { for (const f of [base, out]) { try { fs.unlinkSync(f); } catch {} } };
+        try { fs.writeFileSync(base, input); } catch { return resolve(null); }
+        const run = (args, done) => {
+            let log = "";
+            let proc;
+            try { proc = spawn("ffmpeg", args); } catch (err) { return done(1, log, err); }
+            const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 8 * 60 * 1000);
+            let failed = null;
+            proc.stderr.on("data", (d) => { if (log.length < 20000) log += d; });
+            proc.on("error", (err) => { failed = err; });
+            proc.on("close", (code) => { clearTimeout(timer); done(code, log, failed); });
+        };
+        run(["-hide_banner", "-i", base], (_c, info, err) => {
+            // ffmpeg not installed: send the file as it is
+            if (err?.code === "ENOENT") { clean(); return resolve(input); }
+            const video = info.split("\n").find((l) => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
+            if (!video) { clean(); return resolve(null); }
+            const audio = info.split("\n").find((l) => /Stream #.*Audio:/.test(l));
+            const copyVideo = /Video: h264/.test(video) && /yuv420p/.test(video);
+            const copyAudio = !audio || /Audio: aac/.test(audio);
+            const args = ["-y", "-i", base, "-map", "0:V:0", "-map", "0:a:0?",
+                ...(copyVideo ? ["-c:v", "copy"] : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-vf", "scale=w=min(1280\\,iw):h=min(1280\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2"]),
+                ...(copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "128k"]),
+                "-movflags", "+faststart", out];
+            run(args, (code) => {
+                let buf = null;
+                if (code === 0) { try { buf = fs.readFileSync(out); } catch {} }
+                clean();
+                resolve(buf);
+            });
+        });
+    });
+}
+
+async function sendVideoSafe(sock, jid, buffer, extra = {}, options = {}) {
+    const video = await toWhatsAppMp4(buffer);
+    if (!video) {
+        await sock.sendMessage(jid, { text: "❌ Video download failed: the server returned a broken video file. Please try again or use another link." }, options).catch(() => {});
+        return false;
+    }
+    await sock.sendMessage(jid, { video, mimetype: "video/mp4", ...extra }, options);
+    return true;
+}
+
+// sam-cdn accepts only images/videos, so other files go to catbox / uguu
+async function uploadToUrl(media) {
+    const type = String(media.mimetype || "application/octet-stream").split(";")[0].trim();
+    const ext = ({ "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/ogg": "ogg", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "video/mp4": "mp4", "application/pdf": "pdf" })[type] || "bin";
+    const file = () => new Blob([media.buffer], { type });
+    const hosts = [];
+    if (/^(image|video)\//.test(type)) {
+        hosts.push(async () => {
+            const res = await fetch("https://sam-cdn.zone.id/upload", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: media.buffer, signal: AbortSignal.timeout(60000) });
+            const data = await res.json().catch(() => ({}));
+            const url = typeof data.upload === "string" ? data.upload : data.upload?.url;
+            if (!res.ok || !data?.success || !url) throw new Error(data?.error || `sam-cdn HTTP ${res.status}`);
+            return { url };
+        });
+    }
+    hosts.push(async () => {
+        const form = new FormData();
+        form.append("reqtype", "fileupload");
+        form.append("fileToUpload", file(), `file.${ext}`);
+        const res = await fetch("https://catbox.moe/user/api.php", { method: "POST", body: form, signal: AbortSignal.timeout(60000) });
+        const url = (await res.text()).trim();
+        if (!res.ok || !url.startsWith("https://")) throw new Error(`catbox HTTP ${res.status}`);
+        return { url };
+    });
+    hosts.push(async () => {
+        const form = new FormData();
+        form.append("files[]", file(), `file.${ext}`);
+        const res = await fetch("https://uguu.se/upload", { method: "POST", body: form, signal: AbortSignal.timeout(60000) });
+        const url = (await res.json().catch(() => ({})))?.files?.[0]?.url;
+        if (!res.ok || !url) throw new Error(`uguu HTTP ${res.status}`);
+        return { url, note: "This link expires after a few hours." };
+    });
+    let last;
+    for (const host of hosts) {
+        try { return await host(); } catch (err) { last = err; console.log("[TOURL]", err?.message || err); }
+    }
+    throw last;
+}
+
 function transcodeToCleanMp3(inputBuffer) {
     return new Promise((resolve) => {
         const ext = inputBuffer?.subarray(4, 8).toString("ascii") === "ftyp" ? "mp4" : "bin";
@@ -1530,7 +1620,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         }
     } else {
         const tmpMp4 = `${tmpBase}.mp4`;
-        const ok = await runCmd("yt-dlp", ["--no-playlist", "-f", "best[ext=mp4]/best", "-o", tmpMp4, url], 120000);
+        const ok = await runCmd("yt-dlp", ["--no-playlist", "-f", "bv*[vcodec^=avc1][height<=720]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/b[ext=mp4]/b", "--merge-output-format", "mp4", "-o", tmpMp4, url], 120000);
         if (ok && fs.existsSync(tmpMp4)) {
             const buf = fs.readFileSync(tmpMp4);
             try { fs.unlinkSync(tmpMp4); } catch {}
@@ -1571,7 +1661,7 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     }
 
     // Automatic downloads go without a caption; download commands keep it
-    await sock.sendMessage(remoteJid, { video: media.buffer, mimetype: "video/mp4", ...(notifyOnFail ? { caption: `📥 *${CONFIG.BOT_NAME}*` } : {}) }, { quoted: msg });
+    if (!(await sendVideoSafe(sock, remoteJid, media.buffer, notifyOnFail ? { caption: `📥 *${CONFIG.BOT_NAME}*` } : {}, { quoted: msg }))) return;
     const mp3Buf = await convertVideoToMp3(media.buffer);
     if (mp3Buf && isValidAudioBuffer(mp3Buf, 1024)) {
         await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
@@ -1748,7 +1838,7 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     if (kind === "video") {
         const workerVideo = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, query, "video").catch(() => null);
         if (workerVideo?.buffer && isValidMediaBuffer(workerVideo.buffer, 4096)) {
-            await sock.sendMessage(remoteJid, { video: workerVideo.buffer, mimetype: "video/mp4", caption: `🎬 *${workerVideo.title || query}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
+            await sendVideoSafe(sock, remoteJid, workerVideo.buffer, { caption: `🎬 *${workerVideo.title || query}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
             return;
         }
     }
@@ -1764,7 +1854,7 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
         const videoUrl = findStreamUrlDeep(first, ["video_url", "videoUrl", "download_url", "url", "stream"]);
         const videoMedia = videoUrl ? { buffer: Buffer.from(await (await fetch(videoUrl)).arrayBuffer()) } : await fetchMediaFromUrl(watchUrl, "video");
         if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
-            await sock.sendMessage(remoteJid, { video: videoMedia.buffer, mimetype: "video/mp4", caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
+            await sendVideoSafe(sock, remoteJid, videoMedia.buffer, { caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
             return;
         }
     } else {
@@ -2234,11 +2324,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     try {
                         const media = await downloadQuotedOrCurrentBuffer(msg);
                         if (!media?.buffer) { await reply(`❌ Reply to an image, video, or audio with tourl`); break; }
-                        const res = await fetch("https://sam-cdn.zone.id/upload", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: media.buffer });
-                        const data = await res.json().catch(() => ({}));
-                        const uploadUrl = typeof data.upload === "string" ? data.upload : data.upload?.url;
-                        if (!res.ok || !data?.success || !uploadUrl) throw new Error(data?.error || "Upload failed");
-                        await reply(`✅ *URL:* ${uploadUrl}`);
+                        const uploaded = await uploadToUrl(media);
+                        await reply(`✅ *URL:* ${uploaded.url}${uploaded.note ? `\n⚠️ ${uploaded.note}` : ""}`);
                     } catch (err) { await reply(`❌ Upload failed: ${err?.message || "error"}`); }
                     break;
                 }
@@ -2358,7 +2445,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`📥 Downloading INSTA...`);
                     const igMedia = await fetchFromWorkerEndpoint(CONFIG.INSTA_API_URL, url, "auto");
                     if (igMedia?.buffer) {
-                        await sock.sendMessage(remoteJid, { video: igMedia.buffer, mimetype: "video/mp4", caption: `📸 *${CONFIG.BOT_NAME}* INSTA` }, { quoted: msg });
+                        await sendVideoSafe(sock, remoteJid, igMedia.buffer, { caption: `📸 *${CONFIG.BOT_NAME}* INSTA` }, { quoted: msg });
                     } else {
                         await runAutoDl(sock, remoteJid, msg, url, true);
                     }
@@ -2370,7 +2457,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`📥 Downloading FB...`);
                     const fbMedia = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, "auto");
                     if (fbMedia?.buffer) {
-                        await sock.sendMessage(remoteJid, { video: fbMedia.buffer, mimetype: "video/mp4", caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
+                        await sendVideoSafe(sock, remoteJid, fbMedia.buffer, { caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
                     } else {
                         await runAutoDl(sock, remoteJid, msg, url, true);
                     }
