@@ -1,18 +1,16 @@
-FROM node:20-bookworm-slim
+FROM node:22-slim
 
-ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
-COPY package*.json ./
-RUN npm ci --omit=dev || npm install --omit=dev
+COPY package.json ./
+RUN npm install --omit=dev
 
 COPY . .
-ENV PORT=8000
-EXPOSE 8000
+
+ENV NODE_ENV=production
 
 CMD ["node", "index.js"]
