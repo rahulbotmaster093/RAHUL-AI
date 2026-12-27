@@ -4,19 +4,27 @@
 
 <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=3000&pause=800&color=00C9FF&center=true&vCenter=true&width=500&lines=Multi-Session+WhatsApp+Bot;Auto+Status+%2B+Media+Tools;Powered+by+Baileys" alt="Typing" />
 
-<br><br>
+<br>
 
+<!-- Red & Blue Lighting Edge above Banner -->
+<img src="https://capsule-render.vercel.app/api?type=rect&color=0:FF003C,50:1200FF,100:00C9FF&height=8&section=footer&animation=twinkling" width="85%" alt="Red Blue Neon Edge Top" />
 <img src="https://i.ibb.co/ZpQykj55/temp-1797953937430-n9m5f7.jpg" alt="RAHUL AI Banner" width="85%" />
+<img src="https://capsule-render.vercel.app/api?type=rect&color=0:00C9FF,50:1200FF,100:FF003C&height=8&section=header&animation=twinkling" width="85%" alt="Blue Red Neon Edge Bottom" />
 
-<!-- Red & Blue Lighting Edge + Reliable Status Pills -->
-<img src="https://capsule-render.vercel.app/api?type=rect&color=0:FF003C,50:1200FF,100:00C9FF&height=8&section=footer&animation=twinkling" width="85%" alt="Red Blue Neon Edge" />
 <br>
-<img src="https://img.shields.io/badge/RED%20%26%20BLUE-NEON%20CORE-FF003C?style=for-the-badge&labelColor=0A0F1C&logo=lightning&logoColor=00C9FF" alt="Neon Core" />
-<img src="https://img.shields.io/badge/BAILEYS-MULTI%20SESSION-00C9FF?style=for-the-badge&labelColor=0A0F1C&logo=whatsapp&logoColor=FF2A5F" alt="Baileys" />
+
+<a href="https://rahul-ai-pair.onrender.com/">
+  <img src="https://img.shields.io/badge/PAIR%20SITE-OPEN%20NOW-FF003C?style=for-the-badge&labelColor=0A0F1C&logo=lightning&logoColor=00C9FF" alt="Pair Site" />
+</a>
+<a href="https://rahul-ai-mini-bot.vercel.app/">
+  <img src="https://img.shields.io/badge/RAHUL%20AI%20MINI-LIVE%20BOT-00C9FF?style=for-the-badge&labelColor=0A0F1C&logo=whatsapp&logoColor=FF2A5F" alt="Rahul AI Mini" />
+</a>
+
 <br>
+
 <img src="https://capsule-render.vercel.app/api?type=rect&color=0:00C9FF,50:1200FF,100:FF003C&height=8&section=header&animation=twinkling" width="85%" alt="Blue Red Neon Edge" />
 
-<br><br>
+<br>
 
 <a href="https://rahul-ai-pair.onrender.com/">
   <img src="https://img.shields.io/badge/%F0%9F%94%91_PAIR_CODE-00C9FF?style=for-the-badge&logo=whatsapp&logoColor=white" height="45" alt="Pair Code" />
