@@ -26,14 +26,8 @@
 
 <br>
 
-<a href="https://rahul-ai-pair.onrender.com/">
-  <img src="https://img.shields.io/badge/%F0%9F%94%91_PAIR_CODE-00C9FF?style=for-the-badge&logo=whatsapp&logoColor=white" height="45" alt="Pair Code" />
-</a>
 <a href="https://app.koyeb.com/deploy?name=rahul-ai&type=git&repository=github.com%2Frahulbotmaster093%2FRAHUL-AI&branch=main&builder=dockerfile&instance_type=free&regions=fra&instances_min=0&autoscaling_sleep_idle_delay=3900&ports=8000%3Bhttp%3B%2F&env%5BSESSION_ID%5D=&env%5BPREFIX%5D=.&env%5BAUTO_READ_STATUS%5D=true&env%5BPORT%5D=8000">
   <img src="https://img.shields.io/badge/%F0%9F%9A%80_DEPLOY_KOYEB-6C47FF?style=for-the-badge&logo=koyeb&logoColor=white" height="45" alt="Deploy to Koyeb" />
-</a>
-<a href="https://rahul-ai-mini-bot.vercel.app/">
-  <img src="https://img.shields.io/badge/RAHUL%20AI%20MINI-0A0F1C?style=for-the-badge&logo=sparkles&logoColor=00F5D4&labelColor=112233" height="45" alt="RAHUL AI MINI" />
 </a>
 <br>
 <a href="https://vercel.com/new/import?b=main&framework=container&hasTrialAvailable=1&id=1507366863&import-source=import-suggestions&name=RAHUL-AI&owner=rahulbotmaster093&project-name=rahul-ai&provider=github&remainingProjects=1&s=https%3A%2F%2Fgithub.com%2Frahulbotmaster093%2FRAHUL-AI&teamSlug=rahul-f9f0&totalProjects=1&deploymentIds=dpl_28L1ehRUQdLmLw4yaUHsdzjoefEZ">
@@ -47,6 +41,6 @@
 ## ⚡ Quick Start
 
 ```text
-[1] PAIR CODE button        →  SESSION_ID copy
+[1] PAIR SITE button        →  SESSION_ID copy
 [2] DEPLOY KOYEB / VERCEL  →  SESSION_ID paste now
 [3] Deploy                  →  Bot ONLINE ✅
