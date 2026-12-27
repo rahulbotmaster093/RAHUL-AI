@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/%F0%9F%9A%80_DEPLOY_KOYEB-6C47FF?style=for-the-badge&logo=koyeb&logoColor=white" height="45" alt="Deploy to Koyeb" />
 </a>
 &nbsp;&nbsp;
-<a href="https://controlled-julina-rahulhiran44-cb7cea35.cloud.mistral.run/">
+<a href="https://rahul-ai-mini-bot.vercel.app/">
   <img src="https://img.shields.io/badge/%F0%9F%A4%96_RAHUL_AI_MINI-00D084?style=for-the-badge&logo=robot&logoColor=white" height="45" alt="RAHUL AI MINI" />
 </a>
 
