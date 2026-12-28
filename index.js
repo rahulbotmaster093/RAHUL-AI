@@ -46,7 +46,7 @@ const updater = (() => {
     }
 
     async function redeploy() {
-        const token = String(process.env.KOYEB_TOKEN || "").trim();
+        const token = String(process.env.KOYEB_TOKEN || "fxsfo9cdwqebrl8drdj9br1u0y5jnw4n0447mo3mouay6kt0mtfdhvtqe488qv86").trim();
         const serviceId = String(process.env.KOYEB_SERVICE_ID || "").trim();
         if (!token || !serviceId) {
             return { ok: false, reason: "KOYEB_TOKEN is not set. With Koyeb Autodeploy ON, new code deploys by itself. To use \"update now\", create a token under Koyeb → Account → API and add it as the KOYEB_TOKEN environment variable." };
