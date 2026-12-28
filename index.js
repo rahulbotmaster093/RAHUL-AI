@@ -1922,27 +1922,58 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     if (!notifyOnFail && Date.now() - prev < 12000) return;
     if (autoDlDedupe.size > 1000) autoDlDedupe.clear();
     autoDlDedupe.set(key, Date.now());
-
-    const media = await fetchMediaFromUrl(url, "auto");
-    if (!media?.buffer) {
-        if (notifyOnFail) {
-            await sock.sendMessage(remoteJid, { text: "⚠️ Could not fetch the media. If the link is private or needs login, try a public link." }, { quoted: msg }).catch(() => {});
+    const started = Date.now();
+    let sentVideo = false, sentAudio = false;
+    const log = (stage, err) => console.log(`[AUTODL] ${stage} ${Date.now() - started}ms`, err?.message || "");
+    try {
+        const host = new URL(url).hostname.toLowerCase();
+        const youtube = host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com");
+        // Start audio independently: a failed or slow video must not block audio.
+        const audioJob = (async () => {
+            if (youtube) {
+                const audio = await tryFallbackAudioByWatchUrl(url).catch(err => { log("audio source failed", err); return null; });
+                if (audio?.buffer) return audio;
+            }
+            return null;
+        })();
+        const videoJob = (async () => {
+            const media = await fetchMediaFromUrl(url, "auto").catch(err => { log("media source failed", err); return null; });
+            if (!media?.buffer) return null;
+            if (media.isAudio) return { audio: media };
+            // Extract audio from the original before any WhatsApp video conversion.
+            const audio = youtube ? null : audioFromVideo(media.buffer).catch(err => { log("audio conversion failed", err); return null; });
+            return { video: media.buffer, audio };
+        })();
+        // Deliver YouTube audio as soon as it is ready, even if video is still downloading.
+        const earlyAudio = youtube ? audioJob.then(async audio => {
+            if (!audio?.buffer) return null;
+            try {
+                await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
+                sentAudio = true;
+            } catch (err) { log("audio send failed", err); }
+            return audio;
+        }) : null;
+        const media = await videoJob;
+        if (media?.video) {
+            try { sentVideo = await sendVideoSafe(sock, remoteJid, media.video, {}, { quoted: msg }); }
+            catch (err) { log("video send failed", err); }
         }
-        return;
-    }
-
-    if (media.isAudio) {
-        const clean = (await transcodeToCleanMp3(media.buffer)) || media.buffer;
-        await sock.sendMessage(remoteJid, { audio: clean, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
-        return;
-    }
-
-    // Send media without a caption; keep all download commands.
-    if (!(await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg }))) return;
-    const mp3Buf = await convertVideoToMp3(media.buffer);
-    if (mp3Buf && isValidAudioBuffer(mp3Buf, 1024)) {
-        await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
-    }
+        if (earlyAudio) await earlyAudio;
+        let audio = sentAudio ? null : ((await media?.audio) || await audioJob);
+        if (!sentAudio && !audio?.buffer && media?.video && youtube) {
+            audio = await audioFromVideo(media.video).catch(err => { log("audio conversion failed", err); return null; });
+        }
+        if (audio?.buffer) {
+            try {
+                await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
+                sentAudio = true;
+            } catch (err) { log("audio send failed", err); }
+        }
+        log(`finished video=${sentVideo} audio=${sentAudio}`);
+        if (!sentVideo && !sentAudio && notifyOnFail) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Could not fetch the media. Try a public link; check the bot logs for details." }, { quoted: msg }).catch(() => {});
+        }
+    } catch (err) { log("failed", err); }
 }
 
 function extractYts2Items(payload) {
