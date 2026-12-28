@@ -22,6 +22,8 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
+    "Instagram auto download fixed (extra backup sources)",
+    "New setup command: owner name, bot name, number, image",
     "Songs: play, song, music, ytmp3, ytmp4, video fixed",
     "Faster downloads",
     "Update message comes once per code change",
@@ -223,6 +225,7 @@ function saveSettings(nextSettings) {
 const GIST_FILE = "rahul-ai-settings.json";
 let gistId = "";
 let gistReady = false;
+let gistError = "";
 let gistQueue = Promise.resolve();
 
 async function gistApi(url, method = "GET", body) {
@@ -254,9 +257,11 @@ async function restoreSettings() {
                 try { fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {}
             }
             gistReady = true;
+            gistError = "";
             return console.log(`[SETTINGS] ${found ? "Restored" : "No backup yet"}.`);
         } catch (err) {
-            console.log("[SETTINGS] Restore failed:", err?.message || err);
+            gistError = err?.message || String(err);
+            console.log("[SETTINGS] Restore failed:", gistError);
             await new Promise((r) => setTimeout(r, 2000));
         }
     }
@@ -269,8 +274,16 @@ function backupSettings() {
         const files = { [GIST_FILE]: { content: JSON.stringify(settings, null, 2) } };
         if (gistId) await gistApi(`/gists/${gistId}`, "PATCH", { files });
         else gistId = (await gistApi("/gists", "POST", { description: "RAHUL AI settings", public: false, files })).id;
-    }).catch((err) => console.log("[SETTINGS] Backup failed:", err?.message || err));
+        gistError = "";
+    }).catch((err) => { gistError = err?.message || String(err); console.log("[SETTINGS] Backup failed:", gistError); });
 }
+
+// values from Render -> Environment (used when nothing is saved yet)
+for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], ["OWNER_NUMBER", "ownerNumber"], ["BOT_IMAGE", "menuImage"], ["BOT_IMAGE", "aliveImage"]]) {
+    const value = String(process.env[env] || "").trim();
+    if (value) DEFAULT_SETTINGS[key] = value;
+}
+if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
 
 let settings = loadSettings();
 // Replace old default image URLs that are still saved in the settings file
@@ -285,6 +298,7 @@ function syncConfigFromSettings() {
     if (typeof settings.ownerNumber === "string") CONFIG.OWNER_NUMBER = settings.ownerNumber.trim();
     if (settings.menuImage) CONFIG.MENU_IMAGE = String(settings.menuImage);
     if (settings.aliveImage) CONFIG.ALIVE_IMAGE = String(settings.aliveImage);
+    CONFIG.STARTUP_IMAGE = CONFIG.MENU_HEADER_IMAGE = CONFIG.MENU_IMAGE;
     settings.menuStyle = "default";
     settings.themeId = 1;
 }
@@ -403,7 +417,7 @@ function menuSections() {
             row("alive", "Bot alive status"), row("repo", "GitHub repo"), row("listcmd", "Command list"),
         ] },
         { title: "SETTINGS", rows: [
-            row("settings", "Settings panel (ON/OFF toggles)"),
+            row("setup", "Owner, bot name, image"), row("settings", "Settings panel (ON/OFF toggles)"),
             row("setprefix", "Change prefix"), row("setimg", "Change menu image"),
             row("setaliveimg", "Change alive image"), row("setping", "Change ping style"),
             row("botname", "Change bot name"), row("ownername", "Change owner name"),
@@ -1114,7 +1128,7 @@ async function sendBoxMenu(sock, jid, userName) {
     ].join("\n");
     const groups = [
         ["GENERAL", ["menu", "menutheme", "menu2", "allcmd", "status", "alive", "repo", "listcmd"]],
-        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autoping", "autoread", "menutable", "menuimg"]],
+        ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autoping", "autoread", "menutable", "menuimg"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart", "clear", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
@@ -1131,7 +1145,7 @@ async function sendTableMenu(sock, jid, userName) {
     const header = `# ${CONFIG.BOT_NAME}`;
     const groups = [
         ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "repo", "listcmd", "creact", "update", "restart"]],
-        ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot", "menutable", "menuimg", "clear"]],
+        ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot", "menutable", "menuimg", "clear"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autodl", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
@@ -1178,7 +1192,7 @@ function buildMenu() {
             `📶 Mode : ${settings.mode.toUpperCase()}`,
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
         ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
+        box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
@@ -1223,7 +1237,7 @@ const MENU2_CARDS = [
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
-    ["SETTINGS", ["settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
+    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
@@ -1690,6 +1704,69 @@ async function ytdlpVideo(url) {
     return buf && isValidMediaBuffer(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
+// ===================== INSTAGRAM (more than one source) =====================
+// every http link in an API reply, video-looking ones first, never the post page itself
+function collectMediaLinks(node, found = [], depth = 0) {
+    if (!node || depth > 7) return found;
+    if (typeof node === "string") {
+        if (/^https?:\/\//i.test(node) && !/instagram\.com\/(p|reel|reels|tv|share)\//i.test(node) && !/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(node)) found.push(node);
+    } else if (typeof node === "object") {
+        for (const [key, value] of Object.entries(node)) {
+            if (!/thumb|cover|image|avatar|profile/i.test(key)) collectMediaLinks(value, found, depth + 1);
+        }
+    }
+    return found;
+}
+
+// downloads a link and accepts it only if it really is a video
+async function downloadRealVideo(link) {
+    try {
+        const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(60000) });
+        if (!res.ok) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        const isVideo = buf.subarray(4, 8).toString("ascii") === "ftyp" || (buf[0] === 0x1a && buf[1] === 0x45);
+        return isVideo && buf.length > 16384 ? { buffer: buf, isAudio: false } : null;
+    } catch { return null; }
+}
+
+async function instagramMedia(url) {
+    // remove tracking text such as ?avpt=... or ?igsh=...
+    const clean = url.split("?")[0].replace(/\/?$/, "/");
+
+    // 1) worker API
+    try {
+        const res = await fetch(`${CONFIG.INSTA_API_URL}${encodeURIComponent(clean)}`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(45000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if ((res.headers.get("content-type") || "").includes("video/")) {
+            return { buffer: Buffer.from(await res.arrayBuffer()), isAudio: false };
+        }
+        for (const link of [...new Set(collectMediaLinks(await res.json()))].slice(0, 5)) {
+            const video = await downloadRealVideo(link);
+            if (video) return video;
+        }
+        console.log("[INSTA] worker API gave no video");
+    } catch (err) { console.log("[INSTA] worker API:", err?.message || err); }
+
+    // 2) yt-dlp
+    const file = path.join(os.tmpdir(), `rahul-ig-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "--max-filesize", "90M", "-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "-o", file, clean], 90000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    if (buf && isValidMediaBuffer(buf)) return { buffer: buf, isAudio: false };
+
+    // 3) public embed page
+    try {
+        const res = await fetch(`${clean}embed/captioned/`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(20000) });
+        const raw = (await res.text()).match(/video_url\\?":\\?"(.*?)\\?"/)?.[1];
+        if (raw) {
+            const video = await downloadRealVideo(raw.replace(/\\+\//g, "/").replace(/\\+u0026/g, "&"));
+            if (video) return video;
+        }
+    } catch (err) { console.log("[INSTA] embed:", err?.message || err); }
+    return null;
+}
+
 async function fetchMediaFromUrl(url, mode = "auto") {
     if (mode !== "audio" && /youtube\.com|youtu\.be/i.test(url)) {
         const quick = await ytdlpVideo(url).catch(() => null);
@@ -1705,8 +1782,12 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         if (fbRes?.buffer) return fbRes;
     }
     if (isIg) {
-        const igRes = await fetchFromWorkerEndpoint(CONFIG.INSTA_API_URL, url, mode).catch(() => null);
-        if (igRes?.buffer) return igRes;
+        const igRes = await instagramMedia(url).catch(() => null);
+        if (igRes?.buffer) {
+            if (mode !== "audio") return igRes;
+            const mp3 = await transcodeToCleanMp3(igRes.buffer);
+            if (mp3) return { buffer: mp3, isAudio: true };
+        }
     }
 
     const customApis = [process.env.AUTODL_API, process.env.YT_DL_API, process.env.AUDIO_DL_API].filter(Boolean);
@@ -2153,6 +2234,7 @@ function startKeepAlive() {
 }
 
 const KNOWN_COMMANDS = new Set([
+    "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme", "autobgm", "autovoice",
@@ -2209,6 +2291,7 @@ function isOwnerNumber(msg) {
 
 // these change the shared bot, so only the main owner can use them
 const ADMIN_COMMANDS = new Set([
+    "setup",
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
     "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
@@ -2337,6 +2420,63 @@ async function sendAutoVoice(sock, jid, msg, line) {
         const voice = await ffmpegConvert(source, "ogg", ["-vn", "-ac", "1", "-c:a", "libopus"]);
         await sock.sendMessage(jid, voice ? { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: source, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
     } catch (err) { console.log("[AUTOVOICE]", err?.message || err); }
+}
+
+// ===================== SETUP COMMAND =====================
+async function runSetup(sock, jid, msg, query) {
+    const reply = (text) => sock.sendMessage(jid, { text }, { quoted: msg });
+    const p = dp();
+    const [fieldRaw, ...rest] = query.split(/\s+/);
+    const field = (fieldRaw || "").toLowerCase();
+    const value = rest.join(" ").trim();
+    const changes = {};
+
+    if (field === "owner" && value) changes.ownerName = value;
+    else if (field === "bot" && value) changes.botName = value;
+    else if (field === "number") {
+        let digits = value.replace(/\D/g, "");
+        if (digits.length === 10) digits = `91${digits}`;
+        if (digits.length < 7) return reply(`Usage: ${p}setup number 919356730236`);
+        changes.ownerNumber = digits;
+    } else if (field === "image") {
+        let url = extractFirstUrl(value);
+        if (!url) {
+            const media = await downloadQuotedOrCurrentBuffer(msg);
+            if (media?.mediaType !== "image") return reply(`Reply to a photo with ${p}setup image (or ${p}setup image <link>)`);
+            const uploaded = await uploadToUrl(media).catch(() => null);
+            if (!uploaded || uploaded.note) return reply("❌ Image upload failed. Please try again.");
+            url = uploaded.url;
+        }
+        Object.assign(changes, { menuImage: url, aliveImage: url, menuImageMode: "default" });
+    } else if (field) {
+        return reply(`Usage: ${p}setup owner | bot | number | image`);
+    }
+
+    Object.assign(settings, changes);
+    syncConfigFromSettings();
+    saveSettings(settings);
+    await gistQueue;
+
+    let storage = "✅ Saved permanently (stays after redeploy)";
+    if (!process.env.GITHUB_TOKEN) storage = "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
+    else if (!gistReady || gistError) storage = `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
+
+    await reply([
+        `⚙️ *SETUP*${field ? " — updated ✅" : ""}`,
+        "",
+        `👑 Owner name : ${CONFIG.OWNER_NAME}`,
+        `🤖 Bot name : ${CONFIG.BOT_NAME}`,
+        `📱 Owner number : ${CONFIG.OWNER_NUMBER || "Not set"}`,
+        `🖼️ Bot image : ${CONFIG.MENU_IMAGE}`,
+        "",
+        storage,
+        "",
+        "*Change:*",
+        `${p}setup owner Rahul`,
+        `${p}setup bot RAHUL AI`,
+        `${p}setup number 919356730236`,
+        `${p}setup image  (reply to a photo)`,
+    ].join("\n"));
 }
 
 // ===================== SHARED MESSAGE HANDLERS =====================
@@ -2485,7 +2625,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
                 if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
-                    await runAutoDl(sock, remoteJid, msg, url, false).catch(() => {});
+                    await runAutoDl(sock, remoteJid, msg, url, /instagram\.com/i.test(url)).catch((err) => console.log("[AUTODL]", err?.message || err));
                     continue;
                 }
             }
@@ -2738,6 +2878,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
                     break;
                 }
+                case "setup": { await runSetup(sock, remoteJid, msg, query); break; }
                 case "botname": { if (!query) return reply(`Usage: botname <name>`); settings.botName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Bot name updated to *${CONFIG.BOT_NAME}*`); break; }
                 case "ownername": { if (!query) return reply(`Usage: ownername <name>`); settings.ownerName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner name updated to *${CONFIG.OWNER_NAME}*`); break; }
                 case "setowner":
@@ -2873,12 +3014,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: insta <url>`);
                     await reply(`📥 Downloading INSTA...`);
-                    const igMedia = await fetchFromWorkerEndpoint(CONFIG.INSTA_API_URL, url, "auto");
-                    if (igMedia?.buffer) {
-                        await sendVideoSafe(sock, remoteJid, igMedia.buffer, { caption: `📸 *${CONFIG.BOT_NAME}* INSTA` }, { quoted: msg });
-                    } else {
-                        await runAutoDl(sock, remoteJid, msg, url, true);
-                    }
+                    await runAutoDl(sock, remoteJid, msg, url, true);
                     break;
                 }
                 case "fb": {
