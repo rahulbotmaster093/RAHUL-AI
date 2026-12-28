@@ -22,6 +22,9 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
+    "Autodl works with any prefix, video/audio download fixed",
+    "Prefix and settings stay after update",
+    "Update completed message after restart",
     "Instagram auto download fixed (extra backup sources)",
     "New setup command: owner name, bot name, number, image",
     "Songs: play, song, music, ytmp3, ytmp4, video fixed",
@@ -265,6 +268,14 @@ async function restoreSettings() {
             await new Promise((r) => setTimeout(r, 2000));
         }
     }
+    // try again later, so one network error does not stop saving
+    setTimeout(restoreSettings, 60000).unref();
+}
+
+function storageStatus() {
+    if (!process.env.GITHUB_TOKEN) return "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
+    if (!gistReady || gistError) return `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
+    return "✅ Saved permanently (stays after restart and update)";
 }
 
 function backupSettings() {
@@ -279,11 +290,12 @@ function backupSettings() {
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
-for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], ["OWNER_NUMBER", "ownerNumber"], ["BOT_IMAGE", "menuImage"], ["BOT_IMAGE", "aliveImage"]]) {
+for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], ["OWNER_NUMBER", "ownerNumber"], ["BOT_IMAGE", "menuImage"], ["BOT_IMAGE", "aliveImage"], ["PREFIX", "prefix"]]) {
     const value = String(process.env[env] || "").trim();
     if (value) DEFAULT_SETTINGS[key] = value;
 }
 if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
+if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 
 let settings = loadSettings();
 // Replace old default image URLs that are still saved in the settings file
@@ -769,14 +781,15 @@ function toWhatsAppMp4(input) {
             const copyVideo = /Video: h264/.test(video) && /yuv420p/.test(video);
             const copyAudio = !audio || /Audio: aac/.test(audio);
             const args = ["-y", "-i", base, "-map", "0:V:0", "-map", "0:a:0?",
-                ...(copyVideo ? ["-c:v", "copy"] : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-vf", "scale=w=min(1280\\,iw):h=min(1280\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2"]),
+                ...(copyVideo ? ["-c:v", "copy"] : ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "28", "-pix_fmt", "yuv420p", "-vf", "scale=w=min(854\\,iw):h=min(854\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2"]),
                 ...(copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "128k"]),
                 "-movflags", "+faststart", out];
             run(args, (code) => {
                 let buf = null;
                 if (code === 0) { try { buf = fs.readFileSync(out); } catch {} }
                 clean();
-                resolve(buf);
+                if (!buf) console.log("[FFMPEG] failed, code", code);
+                resolve(buf || (/Video: h264/.test(video) ? input : null));
             });
         });
     });
@@ -1677,11 +1690,18 @@ async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto
     const ct = (res.headers.get("content-type") || "").toLowerCase();
     if (ct.includes("video/") || ct.includes("audio/")) {
         const buf = Buffer.from(await res.arrayBuffer());
-        if (isValidMediaBuffer(buf, 4096)) return { buffer: buf, isAudio: ct.includes("audio/") || mode === "audio" };
+        if (isValidMediaBuffer(buf, 4096) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, isAudio: ct.includes("audio/") || mode === "audio" };
         return null;
     }
     const json = await res.json().catch(() => null);
     if (!json) return null;
+    if (mode !== "audio") {
+        for (const link of [...new Set(collectMediaLinks(json))].slice(0, 6)) {
+            const video = await downloadRealVideo(link);
+            if (video) return video;
+        }
+        return null;
+    }
     const mediaUrl = findStreamUrlDeep(json, [
         "audio_url", "audioUrl", "mp3", "video_url", "videoUrl", "hd", "sd", "download_url", "media_url", "url", "link", "stream",
     ]);
@@ -1701,7 +1721,7 @@ async function ytdlpVideo(url) {
     let buf = null;
     if (ok) { try { buf = fs.readFileSync(file); } catch {} }
     try { fs.unlinkSync(file); } catch {}
-    return buf && isValidMediaBuffer(buf) ? { buffer: buf, isAudio: false } : null;
+    return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
 // ===================== INSTAGRAM (more than one source) =====================
@@ -1718,14 +1738,20 @@ function collectMediaLinks(node, found = [], depth = 0) {
     return found;
 }
 
+// true only for a video file (audio-only MP4 has no "vide" track)
+function hasVideoTrack(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
+    if (buf[0] === 0x1a && buf[1] === 0x45) return true;
+    return buf.subarray(4, 8).toString("ascii") === "ftyp" && buf.includes("vide");
+}
+
 // downloads a link and accepts it only if it really is a video
 async function downloadRealVideo(link) {
     try {
         const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(60000) });
         if (!res.ok) return null;
         const buf = Buffer.from(await res.arrayBuffer());
-        const isVideo = buf.subarray(4, 8).toString("ascii") === "ftyp" || (buf[0] === 0x1a && buf[1] === 0x45);
-        return isVideo && buf.length > 16384 ? { buffer: buf, isAudio: false } : null;
+        return hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
     } catch { return null; }
 }
 
@@ -1753,7 +1779,7 @@ async function instagramMedia(url) {
     let buf = null;
     if (ok) { try { buf = fs.readFileSync(file); } catch {} }
     try { fs.unlinkSync(file); } catch {}
-    if (buf && isValidMediaBuffer(buf)) return { buffer: buf, isAudio: false };
+    if (buf && hasVideoTrack(buf)) return { buffer: buf, isAudio: false };
 
     // 3) public embed page
     try {
@@ -1769,10 +1795,11 @@ async function instagramMedia(url) {
 
 async function fetchMediaFromUrl(url, mode = "auto") {
     if (mode !== "audio" && /youtube\.com|youtu\.be/i.test(url)) {
-        const quick = await ytdlpVideo(url).catch(() => null);
-        if (quick) return quick;
-        const worker = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video").catch(() => null);
-        if (worker?.buffer) return { buffer: worker.buffer, isAudio: false };
+        const fast = await firstGood([
+            () => ytdlpVideo(url),
+            () => fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video"),
+        ], 8000);
+        if (fast) return { buffer: fast.buffer, isAudio: false };
     }
     const isFb = /(fb\.watch|facebook\.com)/i.test(url);
     const isIg = /instagram\.com/i.test(url);
@@ -1855,7 +1882,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         if (ok && fs.existsSync(tmpMp4)) {
             const buf = fs.readFileSync(tmpMp4);
             try { fs.unlinkSync(tmpMp4); } catch {}
-            if (isValidMediaBuffer(buf)) return { buffer: buf, isAudio: false };
+            if (hasVideoTrack(buf)) return { buffer: buf, isAudio: false };
         }
     }
 
@@ -2448,8 +2475,10 @@ async function runSetup(sock, jid, msg, query) {
             url = uploaded.url;
         }
         Object.assign(changes, { menuImage: url, aliveImage: url, menuImageMode: "default" });
+    } else if (field === "prefix" && /^[^\p{L}\p{N}\s]{1,5}$/u.test(value)) {
+        Object.assign(changes, { prefix: value, noprefix: false });
     } else if (field) {
-        return reply(`Usage: ${p}setup owner | bot | number | image`);
+        return reply(`Usage: ${p}setup owner | bot | number | image | prefix`);
     }
 
     Object.assign(settings, changes);
@@ -2457,9 +2486,7 @@ async function runSetup(sock, jid, msg, query) {
     saveSettings(settings);
     await gistQueue;
 
-    let storage = "✅ Saved permanently (stays after redeploy)";
-    if (!process.env.GITHUB_TOKEN) storage = "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
-    else if (!gistReady || gistError) storage = `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
+    const storage = storageStatus();
 
     await reply([
         `⚙️ *SETUP*${field ? " — updated ✅" : ""}`,
@@ -2476,6 +2503,7 @@ async function runSetup(sock, jid, msg, query) {
         `${p}setup bot RAHUL AI`,
         `${p}setup number 919356730236`,
         `${p}setup image  (reply to a photo)`,
+        `${p}setup prefix !`,
     ].join("\n"));
 }
 
@@ -2616,18 +2644,18 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && (args[0] === "2" || args[0] === "3")) cmd += args[0];
 
+            if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
+                const url = extractFirstUrl(body);
+                if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
+                    await runAutoDl(sock, remoteJid, msg, url, true).catch((err) => console.log("[AUTODL]", err?.message || err));
+                    continue;
+                }
+            }
+
             // NoPrefix ON: only without prefix. OFF: only with prefix. Button and menu taps always work.
             if (!rescue && !fromMenu && !buttonMap[rawBody]) {
                 if (settings.noprefix && hasPrefix) continue;
                 if (!settings.noprefix && !hasPrefix) continue;
-            }
-
-            if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
-                const url = extractFirstUrl(body);
-                if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
-                    await runAutoDl(sock, remoteJid, msg, url, /instagram\.com/i.test(url)).catch((err) => console.log("[AUTODL]", err?.message || err));
-                    continue;
-                }
             }
 
             if (!KNOWN_COMMANDS.has(cmd) && settings.chatbot && !msg.key.fromMe && body.trim()) {
@@ -2723,6 +2751,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                             await reply("🔄 Starting the update...");
                             const res = await updater.redeploy();
                             await reply(res.ok ? "✅ Render redeploy started. The bot will run the new code in 2-5 minutes." : `⚠️ ${res.reason}`);
+                            if (res.ok) {
+                                settings.pendingUpdate = Date.now(); saveSettings(settings);
+                                // still the same process after 10 minutes = the deploy did not finish
+                                setTimeout(() => { reply("⚠️ Bot has not restarted. Check Render → Logs.").catch(() => {}); }, 10 * 60000).unref();
+                            }
                             break;
                         }
                         await reply(`🔄 Checking GitHub repo *${CONFIG.GITHUB_REPO_LABEL}*...`);
@@ -2855,7 +2888,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const nextPrefix = (args[0] || "").trim();
                     if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol>\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
                     CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
-                    await reply(`✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: noprefix on`);
+                    await gistQueue;
+                    await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: noprefix on`);
                     break;
                 }
                 case "noprefix": {
@@ -3221,6 +3255,13 @@ async function startBot() {
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
                 if (settings.alwaysonline) { try { await sock.sendPresenceUpdate("available"); } catch {} }
                 const ownerJid = normalizeJid(sock.user?.id || "");
+                // sent once for every new deploy (and after "update now")
+                const commit = String(process.env.RENDER_GIT_COMMIT || "");
+                const asked = Date.now() - (settings.pendingUpdate || 0) < 30 * 60000;
+                if (asked || (commit && settings.lastCommit !== commit)) {
+                    settings.pendingUpdate = 0; settings.lastCommit = commit; saveSettings(settings);
+                    await sock.sendMessage(ownerJid, { text: `✅ *Update completed!*\n♻️ Bot restarted${commit ? `\n🔖 Version: ${commit.slice(0, 7)}` : ""}` }).catch(() => {});
+                }
                 if (claimStartupMessageSlot(ownerJid)) {
                     const caption = [`🚀 *${CONFIG.BOT_NAME} IS ONLINE*`, `👑 Owner: ${CONFIG.OWNER_NAME}`, `🔹 Prefix: ${CONFIG.PREFIX}`, `⚙️ Mode: ${settings.mode.toUpperCase()}`].join("\n");
                     try { await sock.sendMessage(ownerJid, { image: { url: CONFIG.STARTUP_IMAGE }, caption }); } catch { await sock.sendMessage(ownerJid, { text: caption }).catch(() => {}); }
@@ -3271,7 +3312,7 @@ function shutdown() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
     try { activeSock?.ws?.close(); } catch {}
-    setTimeout(() => process.exit(0), 1000);
+    Promise.race([gistQueue, new Promise((r) => setTimeout(r, 5000))]).finally(() => setTimeout(() => process.exit(0), 500));
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
