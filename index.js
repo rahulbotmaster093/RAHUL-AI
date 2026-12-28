@@ -22,6 +22,7 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
+    "Much faster song download",
     "Play, MP3, MP4: faster, with backup search",
     "Autodl works with any prefix, video/audio download fixed",
     "Prefix and settings stay after update",
@@ -2077,17 +2078,29 @@ async function soundcloudAudio(watchUrl) {
     return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
 }
 
+async function audioFromVideo(buffer) {
+    const m4a = await ffmpegConvert(buffer, "m4a", ["-vn", "-c:a", "copy", "-movflags", "+faststart"]);
+    if (m4a && isValidAudioBuffer(m4a)) return { buffer: m4a, mimetype: "audio/mp4" };
+    const mp3 = await transcodeToCleanMp3(buffer);
+    return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
+}
+
 function fastAudio(watchUrl) {
     const sources = [() => ytdlpM4a(watchUrl)];
     if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(async () => {
         const video = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, watchUrl, "video");
-        const mp3 = video?.buffer ? await transcodeToCleanMp3(video.buffer) : null;
-        return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
+        return video?.buffer ? audioFromVideo(video.buffer) : null;
     });
     if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(() => soundcloudAudio(watchUrl));
     sources.push(() => slowAudio(watchUrl));
     // always answer within 100 seconds, even if every server hangs
-    return Promise.race([firstGood(sources, 7000), new Promise((r) => setTimeout(r, 100000, null).unref())]);
+    const timed = sources.map((source, i) => async () => {
+        const t0 = Date.now();
+        const result = await source().catch(() => null);
+        console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+        return result;
+    });
+    return Promise.race([firstGood(timed, 7000), new Promise((r) => setTimeout(r, 100000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
@@ -2155,8 +2168,7 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
     sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
     // download the song in the background, so the MP3 button answers fast
     if (/^https?:/i.test(finalUrl)) {
-        tryFallbackAudioByWatchUrl(finalUrl);
-        ytdlpVideo(finalUrl);
+        tryFallbackAudioByWatchUrl(finalUrl).then(() => ytdlpVideo(finalUrl)).catch(() => {});
     }
 
     try {
