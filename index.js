@@ -22,19 +22,18 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
-    "GitHub 403 error in update fixed",
-    "Settings stay saved after restart (needs GITHUB_TOKEN with gist)",
-    "New: autobgm on/off",
-    "New: autovoice on/off",
+    "update now works on Render",
+    "AutoVoice: good morning / good night / hi / how are you fixed",
+    "AutoVoice: a different girl voice every time",
 ];
 
 const updater = (() => {
     // ===================== RAHUL AI UPDATE CHECKER =====================
     // Sends the owner a WhatsApp message when the code changes on github.com.
-    // "update now" -> Koyeb redeploy (needs the KOYEB_TOKEN env variable)
+    // "update now" -> Render redeploy (needs the RENDER_DEPLOY_HOOK env variable)
     const CHECK_EVERY_MS = Number(process.env.UPDATE_CHECK_MS || 3 * 60 * 1000);
 
-    let runningSha = String(process.env.KOYEB_GIT_SHA || "").trim();
+    let runningSha = String(process.env.RENDER_GIT_COMMIT || "").trim();
     let notifiedSha = "";
     let timer = null;
 
@@ -66,25 +65,10 @@ const updater = (() => {
     }
 
     async function redeploy() {
-        const token = String(process.env.KOYEB_TOKEN || "fxsfo9cdwqebrl8drdj9br1u0y5jnw4n0447mo3mouay6kt0mtfdhvtqe488qv86").trim();
-        let serviceId = String(process.env.KOYEB_SERVICE_ID || "").trim();
-        if (token && !serviceId) {
-            const list = await fetch("https://app.koyeb.com/v1/services", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
-            if (!list.ok) return { ok: false, reason: `Koyeb HTTP ${list.status} (check KOYEB_TOKEN)` };
-            const services = (await list.json()).services || [];
-            if (services.length === 1) serviceId = services[0].id;
-            else return { ok: false, reason: "Add KOYEB_SERVICE_ID in Koyeb environment variables." };
-        }
-        if (!token) {
-            return { ok: false, reason: "KOYEB_TOKEN is not set. With Koyeb Autodeploy ON, new code deploys by itself. To use \"update now\", create a token under Koyeb → Account → API and add it as the KOYEB_TOKEN environment variable." };
-        }
-        const res = await fetch(`https://app.koyeb.com/v1/services/${serviceId}/redeploy`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: "{}",
-            signal: AbortSignal.timeout(30000),
-        });
-        if (!res.ok) return { ok: false, reason: `Koyeb HTTP ${res.status}` };
+        const hook = String(process.env.RENDER_DEPLOY_HOOK || "").trim();
+        if (!hook) return { ok: false, reason: "Add RENDER_DEPLOY_HOOK in Render → Environment (copy it from Render → Settings → Deploy Hook)." };
+        const res = await fetch(hook, { method: "POST", signal: AbortSignal.timeout(30000) });
+        if (!res.ok) return { ok: false, reason: `Render HTTP ${res.status} (check RENDER_DEPLOY_HOOK)` };
         return { ok: true };
     }
 
@@ -235,7 +219,7 @@ function saveSettings(nextSettings) {
     backupSettings();
 }
 
-// Koyeb deletes local files on restart, so settings are also kept in a secret GitHub Gist
+// Render deletes local files on restart, so settings are also kept in a secret GitHub Gist
 const GIST_FILE = "rahul-ai-settings.json";
 let gistId = "";
 let gistReady = false;
@@ -2163,29 +2147,106 @@ async function sendBgm(sock, jid, msg) {
 }
 
 const VOICE_LINES = [
-    [/^good ?morning|^gm\b/, "Good morning! Have a lovely day."],
-    [/^good ?night|^gn\b/, "Good night! Sweet dreams."],
-    [/^bab/, "Yes baby, tell me."],
-    [/^h/, "Hiii! How are you?"],
+    [/^(good ?(morning|moring|mrng)|gm)$/, "Good morning! Have a lovely day."],
+    [/^(good ?(night|nite|nyt)|gn)$/, "Good night! Sweet dreams."],
+    [/^(good ?afternoon)$/, "Good afternoon! Did you have your lunch?"],
+    [/^(good ?evening)$/, "Good evening! How was your day?"],
+    [/^((h+i+|h+e+y+|h+e+l+o+) )?how (are|r) (you|u)$/, "I am fine, thank you! How are you?"],
+    [/^(h+i+|h+e+y+|h+e+l+o+)$/, "Hiii! How are you?"],
+    [/^bab(y+|u)$/, "Yes baby, tell me."],
 ];
 function voiceLineFor(body) {
-    const text = String(body || "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/ +/g, " ").trim();
-    if (!/^(h+i+|h+e+l+o+|good ?morning|gm|gn|good ?night|baby+)( (baby|dear|jaan|ji))?$/.test(text)) return "";
+    const text = String(body || "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/ +/g, " ").trim()
+        .replace(/ (baby|dear|jaan|ji|bro|rahul)$/, "");
     return VOICE_LINES.find(([pattern]) => pattern.test(text))?.[1] || "";
+}
+
+// adult female voices; a different one is used every time
+const GIRL_VOICES = [
+    "en-IN-NeerjaNeural", "en-US-AvaNeural", "en-GB-SoniaNeural", "en-US-EmmaNeural",
+    "hi-IN-SwaraNeural", "en-AU-NatashaNeural", "en-US-JennyNeural", "en-GB-LibbyNeural",
+];
+let voiceTurn = Math.floor(Math.random() * GIRL_VOICES.length);
+
+// Microsoft Edge online voices (free, unofficial: the Google voice below is the backup)
+async function edgeTts(text, voice) {
+    const { default: WebSocket } = await import("ws");
+    const trusted = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+    let seconds = Math.floor(Date.now() / 1000) + 11644473600;
+    seconds -= seconds % 300;
+    const gec = crypto.createHash("sha256").update(`${BigInt(seconds) * 10000000n}${trusted}`).digest("hex").toUpperCase();
+    const url = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${trusted}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${crypto.randomBytes(16).toString("hex")}`;
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(url, {
+            headers: {
+                Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+                Cookie: `muid=${crypto.randomBytes(16).toString("hex").toUpperCase()};`,
+            },
+        });
+        const chunks = [];
+        let settled = false;
+        const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            try { ws.close(); } catch {}
+            if (err || !chunks.length) reject(err || new Error("no audio"));
+            else resolve(Buffer.concat(chunks));
+        };
+        const timeout = setTimeout(() => finish(new Error("voice timeout")), 15000);
+        ws.on("open", () => {
+            const time = new Date().toString();
+            ws.send(`X-Timestamp:${time}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}`);
+            const safe = text.replace(/[<>&"']/g, " ");
+            ws.send(`X-RequestId:${crypto.randomBytes(16).toString("hex")}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${time}Z\r\nPath:ssml\r\n\r\n<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='${voice}'><prosody pitch='+12Hz' rate='+0%'>${safe}</prosody></voice></speak>`);
+        });
+        ws.on("message", (data, isBinary) => {
+            if (isBinary) {
+                const headerLength = data.readUInt16BE(0);
+                if (data.subarray(2, 2 + headerLength).toString().includes("Path:audio")) {
+                    const audio = data.subarray(2 + headerLength);
+                    if (audio.length) chunks.push(audio);
+                }
+            } else if (data.toString().includes("Path:turn.end")) finish();
+        });
+        ws.on("error", finish);
+        ws.on("close", () => finish(chunks.length ? undefined : new Error("voice connection closed")));
+    });
+}
+
+// backup: Google voice with a different accent and pitch each time
+async function girlVoice(line) {
+    const turn = voiceTurn++;
+    try {
+        return await edgeTts(line, GIRL_VOICES[turn % GIRL_VOICES.length]);
+    } catch (err) { console.log("[AUTOVOICE] Edge voice:", err?.message || err); }
+    const accents = ["en-IN", "en-GB", "en-US", "en-AU"];
+    const pitches = [1.12, 1.22, 1.3];
+    let raw = null;
+    try {
+        const res = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(line)}&tl=${accents[turn % accents.length]}&client=tw-ob`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(15000) });
+        if (res.ok) raw = Buffer.from(await res.arrayBuffer());
+    } catch {}
+    if (!raw || !isValidAudioBuffer(raw, 1024)) raw = await fetchTtsAudioBuffer(line);
+    if (!raw) return null;
+    const pitch = pitches[turn % pitches.length];
+    const shifted = await ffmpegConvert(raw, "mp3", ["-af", `aresample=44100,asetrate=${Math.round(44100 * pitch)},aresample=48000,atempo=${(1.06 / pitch).toFixed(2)}`, "-vn"]);
+    return shifted || raw;
 }
 
 const voiceSentAt = new Map();
 async function sendAutoVoice(sock, jid, msg, line) {
-    const key = `${sessionUser(sock)}:${jid}`;
-    if (Date.now() - (voiceSentAt.get(key) || 0) < 20000) return;
+    // only blocks the same greeting repeated within 3 seconds
+    const key = `${sessionUser(sock)}:${jid}:${line}`;
+    if (Date.now() - (voiceSentAt.get(key) || 0) < 3000) return;
+    if (voiceSentAt.size > 500) voiceSentAt.clear();
     voiceSentAt.set(key, Date.now());
     try {
-        // own link if set, else a computer voice with a higher, girl-like pitch
-        const custom = settings.voiceUrl;
-        const source = custom ? await downloadSound(custom) : await fetchTtsAudioBuffer(line);
+        // own link if set ("autovoice set <link>"), else a rotating girl voice
+        const source = settings.voiceUrl ? await downloadSound(settings.voiceUrl) : await girlVoice(line);
         if (!source) throw new Error("no voice audio");
-        const filter = custom ? [] : ["-af", "aresample=44100,asetrate=44100*1.22,aresample=48000,atempo=0.88"];
-        const voice = await ffmpegConvert(source, "ogg", [...filter, "-vn", "-ac", "1", "-c:a", "libopus"]);
+        const voice = await ffmpegConvert(source, "ogg", ["-vn", "-ac", "1", "-c:a", "libopus"]);
         await sock.sendMessage(jid, voice ? { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: source, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
     } catch (err) { console.log("[AUTOVOICE]", err?.message || err); }
 }
@@ -2433,7 +2494,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                             if (!isAdmin) return reply("❌ Owner only command.");
                             await reply("🔄 Starting the update...");
                             const res = await updater.redeploy();
-                            await reply(res.ok ? "✅ Koyeb redeploy started. The bot will run the new code in 2-5 minutes." : `⚠️ ${res.reason}`);
+                            await reply(res.ok ? "✅ Render redeploy started. The bot will run the new code in 2-5 minutes." : `⚠️ ${res.reason}`);
                             break;
                         }
                         await reply(`🔄 Checking GitHub repo *${CONFIG.GITHUB_REPO_LABEL}*...`);
