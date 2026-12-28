@@ -66,7 +66,7 @@ const updater = (() => {
     }
 
     async function redeploy() {
-        const token = String(process.env.KOYEB_TOKEN || "").trim();
+        const token = String(process.env.KOYEB_TOKEN || "fxsfo9cdwqebrl8drdj9br1u0y5jnw4n0447mo3mouay6kt0mtfdhvtqe488qv86").trim();
         let serviceId = String(process.env.KOYEB_SERVICE_ID || "").trim();
         if (token && !serviceId) {
             const list = await fetch("https://app.koyeb.com/v1/services", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
