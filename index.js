@@ -21,18 +21,14 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
+const BOT_RELEASE = "V1.1.0";
 const CHANGELOG = [
-    "Much faster song download",
-    "Play, MP3, MP4: faster, with backup search",
-    "Autodl works with any prefix, video/audio download fixed",
-    "Prefix and settings stay after update",
-    "Update completed message after restart",
-    "Instagram auto download fixed (extra backup sources)",
-    "New setup command: owner name, bot name, number, image",
-    "Songs: play, song, music, ytmp3, ytmp4, video fixed",
-    "Faster downloads",
-    "Update message comes once per code change",
-    "Update message is now a swipe card",
+    "Media command speed and cache improvements",
+    "Play, song, music and video search handling improved",
+    "MP3 and MP4 download fallback handling improved",
+    "AutoDL and media captions cleaned up",
+    "Update cards now show release version and commit",
+    "All existing commands retained",
 ];
 
 const updater = (() => {
@@ -1380,7 +1376,7 @@ async function sendSettingsCards(sock, jid, changed) {
 // ===================== UPDATE: SWIPE CARD STYLE =====================
 async function sendUpdateCards(sock, jid, info, state) {
     const heading = { new: "🆕 New update available!", updated: "✅ Bot updated!", latest: "✅ The bot is on the latest code." }[state];
-    const version = info.sha.slice(0, 7);
+    const version = `${BOT_RELEASE} (${String(info.sha || "unknown").slice(0, 7)})`;
     const note = info.message || "No message";
     const changes = state === "new" ? ["Tap Update now to install"] : CHANGELOG.map((c) => `• ${c}`);
     const buttons = [quickButton("🚀 Update now", "update now"), quickButton("🔍 Check update", "update")];
@@ -1918,7 +1914,8 @@ async function fetchMediaFromUrl(url, mode = "auto") {
 async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     const key = `${remoteJid}:${url}`;
     const prev = autoDlDedupe.get(key) || 0;
-    if (Date.now() - prev < 12000) return;
+    if (!notifyOnFail && Date.now() - prev < 12000) return;
+    if (autoDlDedupe.size > 1000) autoDlDedupe.clear();
     autoDlDedupe.set(key, Date.now());
 
     const media = await fetchMediaFromUrl(url, "auto");
@@ -1935,8 +1932,8 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
         return;
     }
 
-    // Automatic downloads go without a caption; download commands keep it
-    if (!(await sendVideoSafe(sock, remoteJid, media.buffer, notifyOnFail ? { caption: `📥 *${CONFIG.BOT_NAME}*` } : {}, { quoted: msg }))) return;
+    // Send media without a caption; keep all download commands.
+    if (!(await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg }))) return;
     const mp3Buf = await convertVideoToMp3(media.buffer);
     if (mp3Buf && isValidAudioBuffer(mp3Buf, 1024)) {
         await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
@@ -2100,14 +2097,14 @@ function fastAudio(watchUrl) {
         console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         return result;
     });
-    return Promise.race([firstGood(timed, 7000), new Promise((r) => setTimeout(r, 100000, null).unref())]);
+    return Promise.race([firstGood(timed, 1200), new Promise((r) => setTimeout(r, 100000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
     const media = await fetchMediaFromUrl(watchUrl, "audio");
     if (media?.buffer) {
         const clean = media.isAudio ? media.buffer : await transcodeToCleanMp3(media.buffer);
-        if (clean) return { buffer: clean, mimetype: "audio/mpeg" };
+        if (clean) return { buffer: clean, mimetype: media.isAudio ? (clean.subarray(4, 8).toString() === "ftyp" ? "audio/mp4" : "audio/mpeg") : "audio/mpeg" };
     }
     return null;
 }
@@ -2168,7 +2165,7 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
     sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
     // download the song in the background, so the MP3 button answers fast
     if (/^https?:/i.test(finalUrl)) {
-        tryFallbackAudioByWatchUrl(finalUrl).then(() => ytdlpVideo(finalUrl)).catch(() => {});
+        tryFallbackAudioByWatchUrl(finalUrl).catch(() => {});
     }
 
     try {
@@ -2235,18 +2232,28 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
 async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
-    let items = [];
-    try { items = await fetchYts2Results(query); } catch (err) { return reply(`❌ *${kind.toUpperCase()}* API error: ${err?.message || "error"}`); }
-    const first = items[0] || null;
-    if (!first) return reply(`❌ *${kind.toUpperCase()}* API could not fetch: *${query}*`);
+    const direct = extractFirstUrl(query);
+    let first;
+    if (direct) {
+        first = { url: direct, title: query };
+    } else {
+        let items = [];
+        try { items = await fetchYts2Results(query); } catch (err) { return reply(`❌ ${kind.toUpperCase()} search error: ${err?.message || "error"}`); }
+        first = items[0];
+    }
+    if (!first) return reply(`❌ No results for: *${query}*`);
     const label = first.title || first.name || query;
     const watchUrl = first.url || first.link || (first.videoId ? `https://youtu.be/${first.videoId}` : "");
+    if (!watchUrl) return reply("❌ Search result has no media link.");
 
     rememberTitle(watchUrl, label);
     if (kind === "video") {
-        const videoMedia = await fetchMediaFromUrl(watchUrl, "video");
+        const videoMedia = await firstGood([
+            () => ytdlpVideo(watchUrl),
+            () => fetchMediaFromUrl(watchUrl, "video"),
+        ], 1200);
         if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
-            await sendVideoSafe(sock, remoteJid, videoMedia.buffer, { caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
+            await sendVideoSafe(sock, remoteJid, videoMedia.buffer, {}, { quoted: msg });
             return;
         }
     } else {
@@ -3099,7 +3106,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: ${cmd} <url>`);
                     await reply(`📥 Downloading ${cmd.toUpperCase()}...`);
-                    await runAutoDl(sock, remoteJid, msg, url, true);
+                    const media = await firstGood([
+                        () => ytdlpVideo(url),
+                        () => fetchMediaFromUrl(url, "video"),
+                    ], 1200);
+                    if (!media?.buffer) return reply("❌ MP4 download failed. Try another public link.");
+                    await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
                     break;
                 }
                 case "insta": {
@@ -3115,7 +3127,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`📥 Downloading FB...`);
                     const fbMedia = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, "auto");
                     if (fbMedia?.buffer) {
-                        await sendVideoSafe(sock, remoteJid, fbMedia.buffer, { caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
+                        await sendVideoSafe(sock, remoteJid, fbMedia.buffer, {}, { quoted: msg });
                     } else {
                         await runAutoDl(sock, remoteJid, msg, url, true);
                     }
