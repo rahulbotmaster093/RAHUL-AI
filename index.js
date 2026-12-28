@@ -36,7 +36,7 @@ const updater = (() => {
         const res = await fetch(`https://api.github.com/repos/${repo}/commits/main`, { headers, signal: AbortSignal.timeout(20000) });
         if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
         const json = await res.json();
-        return { sha: String(json.sha || ""), message: String(json.commit?.message || "").split("\n")[0] };
+        return { sha: String(json.sha || ""), message: String(json.commit?.message || "").split("\n")[0], date: Date.parse(json.commit?.committer?.date || "") || 0 };
     }
 
     async function updateStatus(repo) {
@@ -63,11 +63,15 @@ const updater = (() => {
 
     function startUpdateWatcher({ repo, isEnabled, notify }) {
         if (timer) return;
+        let firstCheck = true;
         const check = async () => {
             if (!isEnabled()) return;
             try {
                 const info = await updateStatus(repo);
-                if (info.isNew && info.sha !== notifiedSha && await notify(info)) notifiedSha = info.sha;
+                // a commit made shortly before this start was just deployed
+                const deployed = firstCheck && !info.isNew && Date.now() - info.date < 30 * 60 * 1000;
+                if ((info.isNew || deployed) && info.sha !== notifiedSha && await notify({ ...info, deployed })) notifiedSha = info.sha;
+                if (isConnected) firstCheck = false;
             } catch (err) {
                 console.log("[UPDATE] Check fail:", err?.message || err);
             }
@@ -119,6 +123,7 @@ const DEFAULT_SETTINGS = {
     afk: "",
     autoupdate: true,
     menutable: false,
+    menuTheme: "",
     menuImageMode: "multi",
     noprefix: true,
     prefix: ".",
@@ -1007,7 +1012,7 @@ async function sendBoxMenu(sock, jid, userName) {
         `👥 *Users:* ${knownUsers.size}`,
     ].join("\n");
     const groups = [
-        ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "repo", "listcmd"]],
+        ["GENERAL", ["menu", "menutheme", "menu2", "allcmd", "status", "alive", "repo", "listcmd"]],
         ["SETTINGS", ["settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autoping", "autoread", "menutable", "menuimg"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart", "clear", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
@@ -1111,13 +1116,13 @@ function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
 
 // ===================== SWIPE CARD (CAROUSEL) MENU =====================
 const MENU2_CARDS = [
-    ["MAIN", ["menu", "menu2", "menu3", "allcmd", "listcmd", "alive", "status", "repo", "owner", "jid", "uptime"]],
+    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "alive", "status", "repo", "owner", "jid", "uptime"]],
     ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
     ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define"]],
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
-    ["SETTINGS", ["settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "menutable on/off", "menuimg default/multi"]],
+    ["SETTINGS", ["settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
@@ -1426,12 +1431,16 @@ const PING_STYLES = [
     (d) => `🔥 TURBO MODE\n\n🏎️ ${d.ms}ms\n🧠 RAM ${d.ram} MB`,
 ];
 let pingIndex = 0;
+const SHORT_PING_STYLES = [
+    (d) => `⚡ Pong! ${d.ms}ms`, (d) => `🚀 ${d.ms}ms`, (d) => `🏓 ${d.bot} | ${d.ms}ms`,
+    (d) => `📶 ${d.ms}ms | ⏱ ${d.up}`,
+];
 
 function cardBox(title, lines) {
     return [`┌───⬟ ${smallCaps(title)} ⬟───`, "", ...lines.map((l) => (l ? `│ ${l}` : "│")), "", "└────────────────⬟"].join("\n");
 }
 
-async function sendPing(sock, jid, ms) {
+async function sendPing(sock, jid, ms, card = false) {
     const data = { bot: CONFIG.BOT_NAME, ms, up: formatUptime(Date.now() - startTime), ram: (process.memoryUsage().rss / 1024 / 1024).toFixed(1) };
     let text;
     if (settings.autoping) {
@@ -1440,6 +1449,11 @@ async function sendPing(sock, jid, ms) {
         text = String(settings.pingStyle || "⚡ {bot} Pong! | {ms}ms").replace(/\{bot\}/gi, data.bot).replace(/\{ms\}/gi, String(ms)).replace(/\{uptime\}/gi, data.up);
     }
     const next = settings.autoping ? "off" : "on";
+    if (!card) {
+        const short = settings.autoping ? SHORT_PING_STYLES[pingIndex % SHORT_PING_STYLES.length](data) : text;
+        await sock.sendMessage(jid, { text: short });
+        return;
+    }
     try {
         await sendCarousel(sock, jid, smallCaps(CONFIG.BOT_NAME), [
             { text: cardBox("ping", text.split("\n")), buttons: [quickButton("🏓 Ping again", "ping"), quickButton(`🔁 AutoPing ${next.toUpperCase()}`, `autoping ${next}`)] },
@@ -1684,7 +1698,7 @@ function extractYts2Items(payload) {
 
 async function fetchYts2Results(query) {
     const url = `${CONFIG.YTS2_API_URL}${encodeURIComponent(query)}`;
-    const res = await fetch(url, { headers: { Accept: "application/json, */*" } });
+    const res = await fetch(url, { headers: { Accept: "application/json, */*" }, signal: AbortSignal.timeout(12000) });
     if (!res.ok) throw new Error(`yts2 HTTP ${res.status}`);
     return extractYts2Items(await res.json());
 }
@@ -1705,8 +1719,61 @@ async function downloadValidatedAudio(url, isVideoKind = false) {
     return null;
 }
 
-async function tryFallbackAudioByWatchUrl(watchUrl) {
-    if (!watchUrl) return null;
+// keeps recent songs for 10 minutes, so a second request is instant
+const audioCache = new Map();
+function tryFallbackAudioByWatchUrl(watchUrl) {
+    if (!watchUrl) return Promise.resolve(null);
+    const key = watchUrl.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1] || watchUrl;
+    const hit = audioCache.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.job;
+    const job = fastAudio(watchUrl).catch(() => null).then((r) => { if (!r) audioCache.delete(key); return r; });
+    audioCache.set(key, { job, at: Date.now() });
+    if (audioCache.size > 8) audioCache.delete(audioCache.keys().next().value);
+    return job;
+}
+
+async function ytdlpM4a(url) {
+    const file = path.join(os.tmpdir(), `rahul-fast-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.m4a`);
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "-f", "ba[ext=m4a]", "-o", file, url], 60000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    return isValidAudioBuffer(buf) ? { buffer: buf, mimetype: "audio/mp4" } : null;
+}
+
+// starts the next source when the current one fails or is slow; first good result wins
+function firstGood(sources, waitMs) {
+    return new Promise((resolve) => {
+        let next = 0, running = 0, done = false, timer;
+        const start = () => {
+            clearTimeout(timer);
+            if (done || next >= sources.length) return;
+            running += 1;
+            sources[next++]().catch(() => null).then((result) => {
+                running -= 1;
+                if (done) return;
+                if (result) { done = true; clearTimeout(timer); return resolve(result); }
+                if (next < sources.length) start();
+                else if (!running) resolve(null);
+            });
+            if (next < sources.length) timer = setTimeout(start, waitMs);
+        };
+        start();
+    });
+}
+
+function fastAudio(watchUrl) {
+    const sources = [() => ytdlpM4a(watchUrl)];
+    if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(async () => {
+        const video = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, watchUrl, "video");
+        const mp3 = video?.buffer ? await transcodeToCleanMp3(video.buffer) : null;
+        return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
+    });
+    sources.push(() => slowAudio(watchUrl));
+    return firstGood(sources, 8000);
+}
+
+async function slowAudio(watchUrl) {
     const media = await fetchMediaFromUrl(watchUrl, "audio");
     if (media?.buffer) {
         const clean = media.isAudio ? media.buffer : await transcodeToCleanMp3(media.buffer);
@@ -1735,7 +1802,7 @@ async function handleYts2Search(sock, remoteJid, msg, query) {
 
 async function handlePlayCommand(sock, remoteJid, msg, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
-    await sock.sendMessage(remoteJid, { react: { text: "🎧", key: msg.key } }).catch(() => {});
+    sock.sendMessage(remoteJid, { react: { text: "🎧", key: msg.key } }).catch(() => {});
     const p = CONFIG.PREFIX;
 
     let finalUrl = query;
@@ -1757,7 +1824,7 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
         const videoId = query.match(/(?:youtube\.com\/(?:watch\?.*v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)?.[1];
         if (videoId) {
             try {
-                const items = await fetchYts2Results(videoId);
+                const items = await Promise.race([fetchYts2Results(videoId), new Promise((r) => setTimeout(r, 2500, []))]);
                 const video = items.find((item) => item.videoId === videoId) || items[0];
                 if (video) {
                     title = video.title || video.name || title;
@@ -1767,6 +1834,20 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
         }
     }
 
+    sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
+    // download the song in the background, so the MP3 button answers fast
+    if (/^https?:/i.test(finalUrl)) tryFallbackAudioByWatchUrl(finalUrl);
+
+    try {
+        await sendCarousel(sock, remoteJid, `🎵 ${title}`, [
+            { text: cardBox("mp3 audio", [`🎧 ${title}`, "", "Tap below for the song"]), buttons: [quickButton("🎙️ Download MP3", `ytmp3 ${finalUrl}`)] },
+            { text: cardBox("mp4 video", [`🎬 ${title}`, "", "Tap below for the video"]), buttons: [quickButton("🎞️ Download MP4", `ymp4 ${finalUrl}`)] },
+        ], thumbUrl || undefined);
+        return;
+    } catch (err) {
+        console.log("[PLAY] Card failed:", err?.message || err);
+    }
+
     let jpegThumbnail = null;
     try {
         if (thumbUrl) {
@@ -1774,20 +1855,6 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
             if (res.ok) jpegThumbnail = Buffer.from(await res.arrayBuffer());
         }
     } catch {}
-
-    await sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
-
-    try {
-        let thumb;
-        if (thumbUrl) thumb = await prepareImage(sock, thumbUrl).catch(() => undefined);
-        await sendCarousel(sock, remoteJid, `🎵 ${title}`, [
-            { text: cardBox("mp3 audio", [`🎧 ${title}`, "", "Tap below for the song"]), buttons: [quickButton("🎙️ Download MP3", `ytmp3 ${finalUrl}`)] },
-            { text: cardBox("mp4 video", [`🎬 ${title}`, "", "Tap below for the video"]), buttons: [quickButton("🎞️ Download MP4", `ymp4 ${finalUrl}`)] },
-        ], thumb ? thumbUrl : undefined);
-        return;
-    } catch (err) {
-        console.log("[PLAY] Card failed:", err?.message || err);
-    }
 
     try {
         await sock.relayMessage(
@@ -1930,7 +1997,7 @@ function startKeepAlive() {
 const KNOWN_COMMANDS = new Set([
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme",
     "autostatusview", "alwaysonline", "autodl", "autoreact",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -1942,6 +2009,51 @@ const KNOWN_COMMANDS = new Set([
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
     "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
     "menutable", "cat", "menulist",
+]);
+
+// ===================== INLINE menutheme.js =====================
+const MENU_THEMES = {
+    card: "Swipe card menu", simple: "Simple text menu", table: "Table menu",
+    button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
+};
+const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
+
+async function sendThemedMenu(sock, jid, userName) {
+    const theme = currentMenuTheme();
+    try {
+        if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "table") return await sendTableMenu(sock, jid, userName);
+        if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
+        if (theme === "list") return await sendMenu2List(sock, jid, userName);
+        if (theme === "dashboard") return await sendMenu2Dash(sock, jid, userName);
+        if (theme === "tap") return await sendMenu3(sock, jid, userName);
+        return await sendCarouselMenu(sock, jid);
+    } catch (err) {
+        console.log("[MENUTHEME]", err?.message || err);
+        return sock.sendMessage(jid, { text: buildMenu() });
+    }
+}
+
+// ===================== WHO CAN USE THE BOT =====================
+const sessionUser = (sock) => String(sock.user?.id || "").split(/[:@]/)[0];
+// each linked WhatsApp keeps its own public / private mode
+const getMode = (sock, isExtra) => (isExtra ? settings.sessionModes?.[sessionUser(sock)] || "public" : settings.mode);
+
+function isOwnerNumber(msg) {
+    const owner = String(CONFIG.OWNER_NUMBER || "").replace(/\D/g, "");
+    if (!owner || msg.key.fromMe) return false;
+    const k = msg.key;
+    const ids = k.participant || k.participantAlt || k.participantPn
+        ? [k.participant, k.participantAlt, k.participantPn]
+        : [k.remoteJid, k.remoteJidAlt, k.senderPn];
+    return ids.some((j) => String(j || "").split(/[:@]/)[0] === owner);
+}
+
+// these change the shared bot, so only the main owner can use them
+const ADMIN_COMMANDS = new Set([
+    "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
+    "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
+    "autoping", "autoread", "autoupdate", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
 
 // ===================== SHARED MESSAGE HANDLERS =====================
@@ -1966,7 +2078,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (isTap) {
                 const id = readPollTap(sock, msg);
                 if (!id) continue;
-                if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
+                if (getMode(sock, isExtra) === "private" && !msg.key.fromMe && !(!isExtra && isOwnerNumber(msg))) continue;
                 if (/^(toggle_|\.menu|\.settings|\.mode )/.test(id)) {
                     const pollId = msg.message.pollUpdateMessage.pollCreationMessageKey.id;
                     pollButtons.delete(pollId);
@@ -1983,6 +2095,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 const chosen = numberMenus.get(quotedId)[Number(rawBody) - 1];
                 if (chosen) { rawBody = chosen; fromMenu = true; }
             }
+            const isAdmin = !isExtra && Boolean(msg.key.fromMe || isOwnerNumber(msg));
+            const isOwner = Boolean(msg.key.fromMe) || isAdmin;
+            const canUse = isOwner || getMode(sock, isExtra) !== "private";
             if (!msg.key.fromMe) knownUsers.add(senderJid);
             if (settings.autoread && !msg.key.fromMe) sock.readMessages([msg.key]).catch(() => {});
             // AFK: reply in private chats only, at most once per 10 minutes per chat
@@ -2009,7 +2124,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 toggle_chatbot: "chatbot", toggle_autovv: "autovv", toggle_autoupdate: "autoupdate",
             };
             if (toggleMap[rawBody]) {
-                if (settings.mode === "private" && !msg.key.fromMe && !isExtra) continue;
+                if (!isAdmin) continue;
                 const key = toggleMap[rawBody];
                 settings[key] = !settings[key];
                 saveSettings(settings);
@@ -2033,16 +2148,14 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             const directConnectMatch = body.match(/^rahulaiconnect\s*=\s*(.+)$/i);
             if (directConnectMatch) {
-                const botJid = normalizeJid(sock.user?.id || "");
-                const isOwner = msg.key.fromMe || senderJid === botJid;
-                if (settings.mode === "private" && !isOwner) continue;
+                if (!canUse) continue;
                 await connectWithSessionId(sock, remoteJid, msg, directConnectMatch[1]);
                 continue;
             }
 
             const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
             const isReplyToStatus = Boolean(quotedStatus) && (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" || Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
-            if (isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
+            if (canUse && isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
                 try {
                     if (quotedStatus.videoMessage) {
                         const stream = await downloadContentFromMessage(quotedStatus.videoMessage, "video");
@@ -2062,19 +2175,24 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 continue;
             }
 
-            const hasPrefix = body.startsWith(CONFIG.PREFIX);
-            const candidateText = hasPrefix ? body.slice(CONFIG.PREFIX.length).trim() : body.trim();
+            let hasPrefix = body.startsWith(CONFIG.PREFIX);
+            let candidateText = hasPrefix ? body.slice(CONFIG.PREFIX.length).trim() : body.trim();
+            // setprefix / noprefix always work, so the prefix can never lock the owner out
+            const rescue = isAdmin && body.trim().match(/^[^\p{L}\p{N}\s]{0,5}((?:setprefix|noprefix)(?:\s.*)?)$/iu);
+            if (rescue) candidateText = rescue[1];
+            // old menu buttons may still carry the previous prefix
+            else if (fromMenu && !hasPrefix) candidateText = candidateText.replace(/^[^\p{L}\p{N}\s]+/u, "");
             const [cmdRaw, ...args] = candidateText.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && (args[0] === "2" || args[0] === "3")) cmd += args[0];
 
             // NoPrefix ON: only without prefix. OFF: only with prefix. Button and menu taps always work.
-            if (!fromMenu && !buttonMap[rawBody]) {
+            if (!rescue && !fromMenu && !buttonMap[rawBody]) {
                 if (settings.noprefix && hasPrefix) continue;
                 if (!settings.noprefix && !hasPrefix) continue;
             }
 
-            if (settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
+            if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
                 if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
                     await runAutoDl(sock, remoteJid, msg, url, false).catch(() => {});
@@ -2082,13 +2200,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
             }
 
-            const botJid = normalizeJid(sock.user?.id || "");
-            const senderDigits = senderJid.split("@")[0].split(":")[0].replace(/\D/g, "");
-            const ownerDigits = String(CONFIG.OWNER_NUMBER || "").replace(/\D/g, "");
-            const isOwner = msg.key.fromMe || senderJid === botJid || isExtra || (ownerDigits && senderDigits === ownerDigits);
-
             if (!KNOWN_COMMANDS.has(cmd) && settings.chatbot && !msg.key.fromMe && body.trim()) {
-                if (settings.mode === "private" && !isOwner) continue;
+                if (!canUse) continue;
                 try {
                     const aiReply = await askGeminiChatbot(body.trim());
                     await sock.sendMessage(remoteJid, { text: aiReply }, { quoted: msg }).catch(() => {});
@@ -2097,10 +2210,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
 
             if (!KNOWN_COMMANDS.has(cmd)) continue;
-            if (settings.mode === "private" && !isOwner) return;
+            if (!canUse) continue;
 
             const query = args.join(" ").trim();
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
+
+            if (ADMIN_COMMANDS.has(cmd) && !isAdmin) { if (!isExtra) await reply("❌ Owner only command."); continue; }
+            if (cmd === "mode" && !isOwner) { if (!isExtra) await reply("❌ Owner only command."); continue; }
 
             switch (cmd) {
                 case "connect": {
@@ -2155,7 +2271,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const action = (args[0] || "").toLowerCase();
                     try {
                         if (action === "now") {
-                            if (!(msg.key.fromMe || isOwner && !isExtra)) return reply("❌ Owner only command.");
+                            if (!isAdmin) return reply("❌ Owner only command.");
                             await reply("🔄 Starting the update...");
                             const res = await updater.redeploy();
                             await reply(res.ok ? "✅ Koyeb redeploy started. The bot will run the new code in 2-5 minutes." : `⚠️ ${res.reason}`);
@@ -2289,9 +2405,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "setprefix": {
                     const nextPrefix = (args[0] || "").trim();
-                    if (!nextPrefix || nextPrefix.length > 5) return reply(`Usage: setprefix <new_prefix>`);
-                    CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; saveSettings(settings);
-                    await reply(`✅ Prefix updated to *${nextPrefix}*`);
+                    if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol>\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
+                    CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
+                    await reply(`✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: noprefix on`);
                     break;
                 }
                 case "noprefix": {
@@ -2316,7 +2432,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "botname": { if (!query) return reply(`Usage: botname <name>`); settings.botName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Bot name updated to *${CONFIG.BOT_NAME}*`); break; }
                 case "ownername": { if (!query) return reply(`Usage: ownername <name>`); settings.ownerName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner name updated to *${CONFIG.OWNER_NAME}*`); break; }
-                case "setownernumber": { const digits = query.replace(/\D/g, ""); if (!digits || digits.length < 7) return reply(`Usage: setownernumber 919356730236`); settings.ownerNumber = digits; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner number updated to *${CONFIG.OWNER_NUMBER}*`); break; }
+                case "setowner":
+                case "setownernumber": { const ctx = msg.message?.extendedTextMessage?.contextInfo; let digits = query.replace(/\D/g, "") || String(ctx?.mentionedJid?.[0] || ctx?.participant || "").split(/[:@]/)[0]; if (digits.length === 10) digits = `91${digits}`; if (digits.length < 7) return reply(`Usage: ${cmd} 919356730236 (or reply to the person's message)`); settings.ownerNumber = digits; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner number updated to *${CONFIG.OWNER_NUMBER}*`); break; }
                 case "tourl":
                 case "upload":
                 case "geturl":
@@ -2329,9 +2446,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     } catch (err) { await reply(`❌ Upload failed: ${err?.message || "error"}`); }
                     break;
                 }
-                case "menu": {
-                    if (settings.menutable) await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]);
-                    else await sendCarouselMenu(sock, remoteJid);
+                case "menu": { await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menutheme": {
+                    const theme = (args[0] || "").toLowerCase().replace(/menu$/, "");
+                    if (!MENU_THEMES[theme]) return reply(`🎨 Current: *${currentMenuTheme()}*\n\n${Object.entries(MENU_THEMES).map(([k, v]) => `${dp()}menutheme ${k} - ${v}`).join("\n")}`);
+                    settings.menuTheme = theme; settings.menutable = theme === "table"; saveSettings(settings);
+                    await reply(`✅ Menu theme: *${MENU_THEMES[theme]}*. Send ${dp()}menu`);
                     break;
                 }
                 case "menu2": { await sendMenu2Dash(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
@@ -2348,7 +2468,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "menutable": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (["on", "off"].includes(stateArg)) {
-                        settings.menutable = stateArg === "on"; saveSettings(settings);
+                        settings.menutable = stateArg === "on"; settings.menuTheme = stateArg === "on" ? "table" : "card"; saveSettings(settings);
                         await reply(`✅ MenuTable *${stateArg.toUpperCase()}* — *${dp()}menu* now uses the ${settings.menutable ? "table style" : "swipe card style"}.`);
                         break;
                     }
@@ -2387,7 +2507,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "ping": {
                     const t0 = Date.now();
                     await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
-                    await sendPing(sock, remoteJid, Date.now() - t0);
+                    await sendPing(sock, remoteJid, Date.now() - t0, (args[0] || "").toLowerCase() === "card");
                     break;
                 }
                 case "ping2": {
@@ -2398,7 +2518,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "mode": {
                     const nextMode = (args[0] || "").toLowerCase();
                     if (!["public", "private"].includes(nextMode)) return reply(`Usage: mode public | private`);
-                    settings.mode = nextMode; saveSettings(settings);
+                    if (isExtra) settings.sessionModes = { ...settings.sessionModes, [sessionUser(sock)]: nextMode };
+                    else settings.mode = nextMode;
+                    saveSettings(settings);
                     await reply(`✅ Mode set to *${nextMode.toUpperCase()}*`);
                     break;
                 }
@@ -2419,16 +2541,16 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "yts2": { if (!query) return reply(`Usage: yts2 <query>`); await reply(`🔎 Searching *${query}*...`); await handleYts2Search(sock, remoteJid, msg, query); break; }
                 case "play":
                 case "ytplay": { if (!query) return reply(`Usage: ${dp()}play <youtube link or search query>`); await handlePlayCommand(sock, remoteJid, msg, query); break; }
-                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); await reply(`🎶 Searching *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
-                case "music": { if (!query) return reply(`Usage: music <song name>`); await reply(`🎼 Fetching music for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
+                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); reply(`🎶 Searching *${query}*...`).catch(() => {}); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
+                case "music": { if (!query) return reply(`Usage: music <song name>`); reply(`🎼 Fetching music for *${query}*...`).catch(() => {}); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "video": { if (!query) return reply(`Usage: video <query>`); await reply(`🎬 Fetching video for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "video", query); break; }
                 case "ytmp3": {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: ytmp3 <youtube_url>`);
-                    await reply(`🎙️ Downloading MP3...`);
+                    reply(`🎙️ Downloading MP3...`).catch(() => {});
                     const audio = await tryFallbackAudioByWatchUrl(url);
                     if (!audio?.buffer) return reply("❌ MP3 download failed.");
-                    await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                    await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype, ptt: false }, { quoted: msg });
                     break;
                 }
                 case "ytmp4":
@@ -2651,6 +2773,7 @@ async function startBot() {
                 isConnected = true; openedAt = Date.now(); isStarting = false; reconnectAttempts = 0;
                 if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
                 startKeepAlive();
+                cardImages(sock, 10).catch(() => {});
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
                 if (settings.alwaysonline) { try { await sock.sendPresenceUpdate("available"); } catch {} }
                 const ownerJid = normalizeJid(sock.user?.id || "");
@@ -2680,15 +2803,15 @@ async function startBot() {
             notify: async (info) => {
                 if (!isConnected || !activeSock?.user?.id) return false;
                 const owner = normalizeJid(activeSock.user.id);
-                const text = `🆕 ${CONFIG.BOT_NAME} new update!\n📝 ${info.message || info.sha.slice(0, 7)}`.slice(0, 250);
-                await buttonJs.send(activeSock, owner, undefined, {
-                    title: text,
-                    text: `${text}\n\n${dp()}update now`,
-                    buttons: [
-                        { id: `${CONFIG.PREFIX}update now`, text: "🚀 Update now" },
-                        { id: `${CONFIG.PREFIX}update`, text: "🔍 Check update" },
-                    ],
-                });
+                if (info.deployed) {
+                    await activeSock.sendMessage(owner, { text: `✅ ${CONFIG.BOT_NAME} updated!\n📝 ${info.message || info.sha.slice(0, 7)}\nVersion: ${info.sha.slice(0, 7)}` });
+                    return true;
+                }
+                await activeSock.sendMessage(owner, { text: `🆕 ${CONFIG.BOT_NAME} new update on GitHub!\n📝 ${info.message || info.sha.slice(0, 7)}\n\nSend: ${dp()}update now` });
+                if (settings.buttons) await sendPollButtons(activeSock, owner, [
+                    { id: `${CONFIG.PREFIX}update now`, text: "🚀 Update now" },
+                    { id: `${CONFIG.PREFIX}update`, text: "🔍 Check update" },
+                ], "🆕 Update available").catch(() => {});
                 return true;
             },
         });
