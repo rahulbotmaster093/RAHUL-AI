@@ -1816,7 +1816,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         const fast = await firstGood([
             () => ytdlpVideo(url),
             () => fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video"),
-        ], 8000);
+        ], 0);
         if (fast) return { buffer: fast.buffer, isAudio: false };
     }
     const isFb = /(fb\.watch|facebook\.com)/i.test(url);
@@ -2110,7 +2110,7 @@ function fastAudio(watchUrl) {
         console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         return result;
     });
-    return Promise.race([firstGood(timed, 1200), new Promise((r) => setTimeout(r, 180000, null).unref())]);
+    return Promise.race([firstGood(timed, 0), new Promise((r) => setTimeout(r, 180000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
@@ -2264,7 +2264,7 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
         const videoMedia = await firstGood([
             () => ytdlpVideo(watchUrl),
             () => fetchMediaFromUrl(watchUrl, "video"),
-        ], 1200);
+        ], 0);
         if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
             await sendVideoSafe(sock, remoteJid, videoMedia.buffer, {}, { quoted: msg });
             return;
@@ -3122,7 +3122,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const media = await firstGood([
                         () => ytdlpVideo(url),
                         () => fetchMediaFromUrl(url, "video"),
-                    ], 1200);
+                    ], 0);
                     if (!media?.buffer) return reply("❌ MP4 download failed. Try another public link.");
                     await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
                     break;
