@@ -1376,7 +1376,7 @@ async function sendSettingsCards(sock, jid, changed) {
 // ===================== UPDATE: SWIPE CARD STYLE =====================
 async function sendUpdateCards(sock, jid, info, state) {
     const heading = { new: "🆕 New update available!", updated: "✅ Bot updated!", latest: "✅ The bot is on the latest code." }[state];
-    const version = `${BOT_RELEASE} (${String(info.sha || "unknown").slice(0, 7)})`;
+    const version = BOT_RELEASE;
     const note = info.message || "No message";
     const changes = state === "new" ? ["Tap Update now to install"] : CHANGELOG.map((c) => `• ${c}`);
     const buttons = [quickButton("🚀 Update now", "update now"), quickButton("🔍 Check update", "update")];
