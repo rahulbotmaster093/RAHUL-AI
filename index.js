@@ -772,7 +772,7 @@ function toWhatsAppMp4(input) {
         };
         run(["-hide_banner", "-i", base], (_c, info, err) => {
             // ffmpeg not installed: send the file as it is
-            if (err?.code === "ENOENT") { clean(); return resolve(input); }
+            if (err?.code === "ENOENT") { console.log("[FFMPEG] not installed"); clean(); return resolve(null); }
             const video = info.split("\n").find((l) => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
             if (!video) { clean(); return resolve(null); }
             const audio = info.split("\n").find((l) => /Stream #.*Audio:/.test(l));
@@ -1728,13 +1728,18 @@ function ytdlpVideo(url) {
 }
 
 async function downloadYtVideo(url) {
-    const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
-    // format 18 = ready 360p MP4, merge lagat nahi
-    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url], 90000);
-    let buf = null;
-    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
-    try { fs.unlinkSync(file); } catch {}
-    return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-video-"));
+    try {
+        const out = path.join(dir, "video.%(ext)s");
+        const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4",
+            "--max-filesize", "90M", "-f", "bv*[ext=mp4][height<=480]+ba[ext=m4a]/b[ext=mp4][height<=480]/b[ext=mp4]/b",
+            "--merge-output-format", "mp4", "-o", out, "--", url], 120000);
+        if (!ok) return null;
+        const name = fs.readdirSync(dir).find(n => /^video\.(mp4|webm|mkv|mov)$/i.test(n));
+        if (!name) return null;
+        const buf = fs.readFileSync(path.join(dir, name));
+        return hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
+    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
 }
 
 // ===================== INSTAGRAM (more than one source) =====================
@@ -1848,7 +1853,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
             const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
             if (!dl.ok) continue;
             const buf = Buffer.from(await dl.arrayBuffer());
-            if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
+            if (isValidMediaBuffer(buf) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
         } catch {}
     }
 
@@ -1875,7 +1880,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
                 const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
                 if (!dl.ok) continue;
                 const buf = Buffer.from(await dl.arrayBuffer());
-                if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
+                if (isValidMediaBuffer(buf) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
             } catch {}
         }
     }
@@ -2018,12 +2023,20 @@ function tryFallbackAudioByWatchUrl(watchUrl) {
 }
 
 async function ytdlpM4a(url) {
-    const file = path.join(os.tmpdir(), `rahul-fast-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.m4a`);
-    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "-f", "ba[ext=m4a]", "-o", file, url], 60000);
-    let buf = null;
-    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
-    try { fs.unlinkSync(file); } catch {}
-    return isValidAudioBuffer(buf) ? { buffer: buf, mimetype: "audio/mp4" } : null;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-audio-"));
+    try {
+        const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4",
+            "--max-filesize", "90M", "-f", "ba[ext=m4a]/ba/b", "-o", path.join(dir, "audio.%(ext)s"), "--", url], 120000);
+        if (!ok) return null;
+        const name = fs.readdirSync(dir).find(n => /^audio\.(m4a|mp3|webm|opus|ogg|mp4|aac|wav|flac)$/i.test(n));
+        if (!name) return null;
+        const buf = fs.readFileSync(path.join(dir, name));
+        if (!isValidAudioBuffer(buf, 1024)) return null;
+        if (buf.subarray(4, 8).toString("ascii") === "ftyp") return { buffer: buf, mimetype: "audio/mp4" };
+        if (name.endsWith(".mp3")) return { buffer: buf, mimetype: "audio/mpeg" };
+        const mp3 = await transcodeToCleanMp3(buf);
+        return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
+    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
 }
 
 // starts the next source when the current one fails or is slow; first good result wins
@@ -2097,14 +2110,14 @@ function fastAudio(watchUrl) {
         console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         return result;
     });
-    return Promise.race([firstGood(timed, 1200), new Promise((r) => setTimeout(r, 100000, null).unref())]);
+    return Promise.race([firstGood(timed, 1200), new Promise((r) => setTimeout(r, 180000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
     const media = await fetchMediaFromUrl(watchUrl, "audio");
     if (media?.buffer) {
-        const clean = media.isAudio ? media.buffer : await transcodeToCleanMp3(media.buffer);
-        if (clean) return { buffer: clean, mimetype: media.isAudio ? (clean.subarray(4, 8).toString() === "ftyp" ? "audio/mp4" : "audio/mpeg") : "audio/mpeg" };
+        const clean = await transcodeToCleanMp3(media.buffer);
+        if (clean) return { buffer: clean, mimetype: "audio/mpeg" };
     }
     return null;
 }
