@@ -20,6 +20,14 @@ import {
     proto,
 } from "@whiskeysockets/baileys";
 
+// shown on WhatsApp after an update is deployed (edit this with every change)
+const CHANGELOG = [
+    "GitHub 403 error in update fixed",
+    "Settings stay saved after restart (needs GITHUB_TOKEN with gist)",
+    "New: autobgm on/off",
+    "New: autovoice on/off",
+];
+
 const updater = (() => {
     // ===================== RAHUL AI UPDATE CHECKER =====================
     // Sends the owner a WhatsApp message when the code changes on github.com.
@@ -30,11 +38,23 @@ const updater = (() => {
     let notifiedSha = "";
     let timer = null;
 
+    // the public commit feed has no API rate limit (used when the API answers 403)
+    async function latestFromFeed(repo) {
+        const res = await fetch(`https://github.com/${repo}/commits/main.atom`, { headers: { "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(20000) });
+        if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+        const entry = (await res.text()).split("<entry>")[1] || "";
+        const sha = entry.match(/Commit\/([0-9a-f]{40})/)?.[1];
+        if (!sha) throw new Error("GitHub feed could not be read");
+        const unescape = (t) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+        const message = unescape(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || "").trim();
+        return { sha, message, date: Date.parse(entry.match(/<updated>(.*?)<\/updated>/)?.[1] || "") || 0 };
+    }
+
     async function latestCommit(repo) {
         const headers = { "User-Agent": "RAHUL-AI", Accept: "application/vnd.github+json" };
         if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
         const res = await fetch(`https://api.github.com/repos/${repo}/commits/main`, { headers, signal: AbortSignal.timeout(20000) });
-        if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+        if (!res.ok) return latestFromFeed(repo);
         const json = await res.json();
         return { sha: String(json.sha || ""), message: String(json.commit?.message || "").split("\n")[0], date: Date.parse(json.commit?.committer?.date || "") || 0 };
     }
@@ -46,9 +66,16 @@ const updater = (() => {
     }
 
     async function redeploy() {
-        const token = String(process.env.KOYEB_TOKEN || "fxsfo9cdwqebrl8drdj9br1u0y5jnw4n0447mo3mouay6kt0mtfdhvtqe488qv86").trim();
-        const serviceId = String(process.env.KOYEB_SERVICE_ID || "").trim();
-        if (!token || !serviceId) {
+        const token = String(process.env.KOYEB_TOKEN || "").trim();
+        let serviceId = String(process.env.KOYEB_SERVICE_ID || "").trim();
+        if (token && !serviceId) {
+            const list = await fetch("https://app.koyeb.com/v1/services", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+            if (!list.ok) return { ok: false, reason: `Koyeb HTTP ${list.status} (check KOYEB_TOKEN)` };
+            const services = (await list.json()).services || [];
+            if (services.length === 1) serviceId = services[0].id;
+            else return { ok: false, reason: "Add KOYEB_SERVICE_ID in Koyeb environment variables." };
+        }
+        if (!token) {
             return { ok: false, reason: "KOYEB_TOKEN is not set. With Koyeb Autodeploy ON, new code deploys by itself. To use \"update now\", create a token under Koyeb → Account → API and add it as the KOYEB_TOKEN environment variable." };
         }
         const res = await fetch(`https://app.koyeb.com/v1/services/${serviceId}/redeploy`, {
@@ -124,6 +151,10 @@ const DEFAULT_SETTINGS = {
     autoupdate: true,
     menutable: false,
     menuTheme: "",
+    autobgm: false,
+    autovoice: false,
+    bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
+    voiceUrl: "",
     menuImageMode: "multi",
     noprefix: true,
     prefix: ".",
@@ -201,6 +232,60 @@ function saveSettings(nextSettings) {
     try {
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
     } catch {}
+    backupSettings();
+}
+
+// Koyeb deletes local files on restart, so settings are also kept in a secret GitHub Gist
+const GIST_FILE = "rahul-ai-settings.json";
+let gistId = "";
+let gistReady = false;
+let gistQueue = Promise.resolve();
+
+async function gistApi(url, method = "GET", body) {
+    const res = await fetch(`https://api.github.com${url}`, {
+        method,
+        headers: { "User-Agent": "RAHUL-AI", Accept: "application/vnd.github+json", Authorization: `Bearer ${String(process.env.GITHUB_TOKEN).trim()}` },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Gist HTTP ${res.status}`);
+    return res.json();
+}
+
+async function restoreSettings() {
+    if (!process.env.GITHUB_TOKEN) return console.log("[SETTINGS] GITHUB_TOKEN not set: settings reset on restart.");
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+            let found;
+            for (let page = 1; page <= 5 && !found; page += 1) {
+                const list = await gistApi(`/gists?per_page=100&page=${page}`);
+                found = list.find((g) => g.files?.[GIST_FILE]);
+                if (list.length < 100) break;
+            }
+            if (found) {
+                const file = (await gistApi(`/gists/${found.id}`)).files[GIST_FILE];
+                Object.assign(settings, JSON.parse(file.content));
+                gistId = found.id;
+                syncConfigFromSettings();
+                try { fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {}
+            }
+            gistReady = true;
+            return console.log(`[SETTINGS] ${found ? "Restored" : "No backup yet"}.`);
+        } catch (err) {
+            console.log("[SETTINGS] Restore failed:", err?.message || err);
+            await new Promise((r) => setTimeout(r, 2000));
+        }
+    }
+}
+
+function backupSettings() {
+    // never overwrite a backup that could not be read
+    if (!gistReady) return;
+    gistQueue = gistQueue.then(async () => {
+        const files = { [GIST_FILE]: { content: JSON.stringify(settings, null, 2) } };
+        if (gistId) await gistApi(`/gists/${gistId}`, "PATCH", { files });
+        else gistId = (await gistApi("/gists", "POST", { description: "RAHUL AI settings", public: false, files })).id;
+    }).catch((err) => console.log("[SETTINGS] Backup failed:", err?.message || err));
 }
 
 let settings = loadSettings();
@@ -254,6 +339,7 @@ const TOGGLES = [
     ["autovv", "👁️ AutoVV"],
     ["autoupdate", "🔔 AutoUpdate"],
     ["autoread", "📖 AutoRead"],
+    ["autobgm", "🎼 AutoBGM"], ["autovoice", "🎤 AutoVoice"],
 ];
 
 function menuButtons(page = 1) {
@@ -352,7 +438,7 @@ function menuSections() {
             row("joke", "Random joke"), row("time", "Current time"), row("base64", "Encode/decode base64"),
             row("hash", "SHA256 hash"), row("uuid", "Generate UUID"), row("reverse", "Reverse text"),
             row("translate", "Translate text"), row("password", "Random password"), row("bmi", "BMI calculator"),
-            row("age", "Age calculator"), row("emojimix", "Emoji combo"), row("sticker", "Image to sticker"), row("toimg", "Sticker to image"), row("weather", "City weather"), row("wiki", "Wikipedia"), row("define", "Word meaning"), row("remind", "Reminder"), row("poll", "Create poll"), row("groupinfo", "Group details"), row("afk", "Away reply"), row("autoread on", "Auto read"),
+            row("age", "Age calculator"), row("emojimix", "Emoji combo"), row("sticker", "Image to sticker"), row("toimg", "Sticker to image"), row("weather", "City weather"), row("wiki", "Wikipedia"), row("define", "Word meaning"), row("remind", "Reminder"), row("poll", "Create poll"), row("groupinfo", "Group details"), row("afk", "Away reply"), row("autoread on", "Auto read"), row("autobgm on", "Music with commands"), row("autovoice on", "Voice reply to greetings"),
             row("stats", "Bot stats"), row("pair", "Pairing code"), row("creact", "Channel react"),
             row("update", "GitHub update"), row("update now", "Update install"), row("clear", "Chat delete"), row("autoping on", "Ping style changes every time"), row("autoping off", "Fixed ping style"), row("restart", "Restart bot"),
         ] },
@@ -1034,7 +1120,7 @@ async function sendTableMenu(sock, jid, userName) {
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autodl", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
-        ["STATUS REPLY", ["send", "sent", "give", "autostatusview", "alwaysonline", "autoreact"]],
+        ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
     ];
     const submessages = [{ messageType: 2, messageText: header }];
     const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
@@ -1123,7 +1209,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -1997,7 +2083,7 @@ function startKeepAlive() {
 const KNOWN_COMMANDS = new Set([
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme", "autobgm", "autovoice",
     "autostatusview", "alwaysonline", "autodl", "autoreact",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2053,8 +2139,56 @@ function isOwnerNumber(msg) {
 const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
-    "autoping", "autoread", "autoupdate", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
+    "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
+
+// ===================== AUTO BGM + AUTO VOICE =====================
+const soundCache = new Map();
+async function downloadSound(url) {
+    if (soundCache.has(url)) return soundCache.get(url);
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`audio HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!isValidAudioBuffer(buf, 1024)) throw new Error("link is not an audio file");
+    if (soundCache.size > 20) soundCache.clear();
+    soundCache.set(url, buf);
+    return buf;
+}
+
+async function sendBgm(sock, jid, msg) {
+    try {
+        const audio = await downloadSound(settings.bgmUrl);
+        await sock.sendMessage(jid, { audio, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+    } catch (err) { console.log("[AUTOBGM]", err?.message || err); }
+}
+
+const VOICE_LINES = [
+    [/^good ?morning|^gm\b/, "Good morning! Have a lovely day."],
+    [/^good ?night|^gn\b/, "Good night! Sweet dreams."],
+    [/^bab/, "Yes baby, tell me."],
+    [/^h/, "Hiii! How are you?"],
+];
+function voiceLineFor(body) {
+    const text = String(body || "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/ +/g, " ").trim();
+    if (!/^(h+i+|h+e+l+o+|good ?morning|gm|gn|good ?night|baby+)( (baby|dear|jaan|ji))?$/.test(text)) return "";
+    return VOICE_LINES.find(([pattern]) => pattern.test(text))?.[1] || "";
+}
+
+const voiceSentAt = new Map();
+async function sendAutoVoice(sock, jid, msg, line) {
+    const key = `${sessionUser(sock)}:${jid}`;
+    if (Date.now() - (voiceSentAt.get(key) || 0) < 20000) return;
+    voiceSentAt.set(key, Date.now());
+    try {
+        // own link if set, else a computer voice with a higher, girl-like pitch
+        const custom = settings.voiceUrl;
+        const source = custom ? await downloadSound(custom) : await fetchTtsAudioBuffer(line);
+        if (!source) throw new Error("no voice audio");
+        const filter = custom ? [] : ["-af", "aresample=44100,asetrate=44100*1.22,aresample=48000,atempo=0.88"];
+        const voice = await ffmpegConvert(source, "ogg", [...filter, "-vn", "-ac", "1", "-c:a", "libopus"]);
+        await sock.sendMessage(jid, voice ? { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: source, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+    } catch (err) { console.log("[AUTOVOICE]", err?.message || err); }
+}
 
 // ===================== SHARED MESSAGE HANDLERS =====================
 function attachMessageHandlers(sock, { isExtra = false } = {}) {
@@ -2121,7 +2255,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const toggleMap = {
                 toggle_autostatusview: "autostatusview", toggle_autodl: "autodl", toggle_autoreact: "autoreact",
                 toggle_alwaysonline: "alwaysonline", toggle_autoping: "autoping", toggle_autoread: "autoread", toggle_noprefix: "noprefix",
-                toggle_chatbot: "chatbot", toggle_autovv: "autovv", toggle_autoupdate: "autoupdate",
+                toggle_chatbot: "chatbot", toggle_autovv: "autovv", toggle_autoupdate: "autoupdate", toggle_autobgm: "autobgm", toggle_autovoice: "autovoice",
             };
             if (toggleMap[rawBody]) {
                 if (!isAdmin) continue;
@@ -2175,6 +2309,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 continue;
             }
 
+            // greetings from others (or in your own "Message yourself" chat)
+            if (settings.autovoice && /@(s\.whatsapp\.net|lid)$/.test(remoteJid)) {
+                const ownIds = [sock.user?.id, sock.user?.lid].map((j) => String(j || "").split(/[:@]/)[0]);
+                const line = (!msg.key.fromMe || ownIds.includes(remoteJid.split("@")[0])) && voiceLineFor(body);
+                if (line) { sendAutoVoice(sock, remoteJid, msg, line); continue; }
+            }
+
             let hasPrefix = body.startsWith(CONFIG.PREFIX);
             let candidateText = hasPrefix ? body.slice(CONFIG.PREFIX.length).trim() : body.trim();
             // setprefix / noprefix always work, so the prefix can never lock the owner out
@@ -2218,7 +2359,25 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (ADMIN_COMMANDS.has(cmd) && !isAdmin) { if (!isExtra) await reply("❌ Owner only command."); continue; }
             if (cmd === "mode" && !isOwner) { if (!isExtra) await reply("❌ Owner only command."); continue; }
 
+            if (settings.autobgm && cmd !== "autobgm" && cmd !== "autovoice") sendBgm(sock, remoteJid, msg);
+
             switch (cmd) {
+                case "autobgm":
+                case "autovoice": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    const urlKey = cmd === "autobgm" ? "bgmUrl" : "voiceUrl";
+                    if (stateArg === "set") {
+                        const link = extractFirstUrl(query);
+                        if (!link) return reply(`Usage: ${dp()}${cmd} set <mp3 link>`);
+                        settings[urlKey] = link; saveSettings(settings);
+                        await reply(`✅ ${cmd} audio saved.`);
+                        break;
+                    }
+                    if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${dp()}${cmd} on | off | set <mp3 link>`);
+                    settings[cmd] = stateArg === "on"; saveSettings(settings);
+                    await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
                 case "connect": {
                     if (!query) return reply(`Usage: ${dp()}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
                     await connectWithSessionId(sock, remoteJid, msg, query);
@@ -2804,7 +2963,7 @@ async function startBot() {
                 if (!isConnected || !activeSock?.user?.id) return false;
                 const owner = normalizeJid(activeSock.user.id);
                 if (info.deployed) {
-                    await activeSock.sendMessage(owner, { text: `✅ ${CONFIG.BOT_NAME} updated!\n📝 ${info.message || info.sha.slice(0, 7)}\nVersion: ${info.sha.slice(0, 7)}` });
+                    await activeSock.sendMessage(owner, { text: `✅ ${CONFIG.BOT_NAME} updated!\n📝 ${info.message || info.sha.slice(0, 7)}\nVersion: ${info.sha.slice(0, 7)}\n\n🛠️ What changed:\n${CHANGELOG.map((c) => `• ${c}`).join("\n")}` });
                     return true;
                 }
                 await activeSock.sendMessage(owner, { text: `🆕 ${CONFIG.BOT_NAME} new update on GitHub!\n📝 ${info.message || info.sha.slice(0, 7)}\n\nSend: ${dp()}update now` });
@@ -2837,7 +2996,7 @@ process.once("SIGINT", shutdown);
 
 startHealthServer();
 printLedBanner(0, "BOOTING");
-startBot();
+restoreSettings().finally(startBot);
 
 // ===================== RAHUL AI CARD IMAGES (do not edit) =====================
 function embeddedImage(n) {
