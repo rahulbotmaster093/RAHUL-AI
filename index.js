@@ -22,6 +22,7 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
+    "Play, MP3, MP4: faster, with backup search",
     "Autodl works with any prefix, video/audio download fixed",
     "Prefix and settings stay after update",
     "Update completed message after restart",
@@ -1714,9 +1715,24 @@ async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto
     return { buffer: buf, url: mediaUrl, isAudio, title: json.title || json.data?.title || "" };
 }
 
-async function ytdlpVideo(url) {
+const videoCache = new Map();
+function ytdlpVideo(url) {
+    const key = videoKey(url);
+    const hit = videoCache.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.job;
+    const job = downloadYtVideo(url).catch(() => null).then((r) => {
+        // fail zalele ani mothe video memory madhe thevu naka
+        if (!r || r.buffer.length > 25 * 1024 * 1024) videoCache.delete(key);
+        return r;
+    });
+    videoCache.set(key, { job, at: Date.now() });
+    if (videoCache.size > 3) videoCache.delete(videoCache.keys().next().value);
+    return job;
+}
+
+async function downloadYtVideo(url) {
     const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
-    // format 18 is a ready 360p MP4: no merging, so it is the quickest
+    // format 18 = ready 360p MP4, merge lagat nahi
     const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url], 90000);
     let buf = null;
     if (ok) { try { buf = fs.readFileSync(file); } catch {} }
@@ -1940,11 +1956,38 @@ function extractYts2Items(payload) {
     return [];
 }
 
+const searchCache = new Map();
 async function fetchYts2Results(query) {
-    const url = `${CONFIG.YTS2_API_URL}${encodeURIComponent(query)}`;
-    const res = await fetch(url, { headers: { Accept: "application/json, */*" }, signal: AbortSignal.timeout(12000) });
-    if (!res.ok) throw new Error(`yts2 HTTP ${res.status}`);
-    return extractYts2Items(await res.json());
+    const key = String(query).trim().toLowerCase();
+    const hit = searchCache.get(key);
+    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.items;
+
+    let items = [];
+    try {
+        const res = await fetch(`${CONFIG.YTS2_API_URL}${encodeURIComponent(query)}`, { headers: { Accept: "application/json, */*" }, signal: AbortSignal.timeout(4000) });
+        if (res.ok) items = extractYts2Items(await res.json());
+    } catch (err) { console.log("[SEARCH] API:", err?.message || err); }
+
+    // API band asel tar yt-dlp ne search
+    if (!items.length) {
+        const out = await runCmd("yt-dlp", ["--flat-playlist", "--no-warnings", "-J", `ytsearch6:${query}`], 30000);
+        try {
+            items = (JSON.parse(out.toString()).entries || []).map((e) => ({
+                videoId: e.id,
+                url: `https://youtu.be/${e.id}`,
+                title: e.title,
+                duration: e.duration ? `${Math.floor(e.duration / 60)}:${String(Math.floor(e.duration % 60)).padStart(2, "0")}` : "",
+                views: e.view_count || "",
+                thumbnail: `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`,
+            }));
+        } catch {}
+    }
+
+    if (items.length) {
+        searchCache.set(key, { items, at: Date.now() });
+        if (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value);
+    }
+    return items;
 }
 
 async function downloadValidatedAudio(url, isVideoKind = false) {
@@ -2111,7 +2154,10 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
 
     sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
     // download the song in the background, so the MP3 button answers fast
-    if (/^https?:/i.test(finalUrl)) tryFallbackAudioByWatchUrl(finalUrl);
+    if (/^https?:/i.test(finalUrl)) {
+        tryFallbackAudioByWatchUrl(finalUrl);
+        ytdlpVideo(finalUrl);
+    }
 
     try {
         await sendCarousel(sock, remoteJid, `🎵 ${title}`, [
