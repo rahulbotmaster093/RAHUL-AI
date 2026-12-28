@@ -22,9 +22,10 @@ import {
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
 const CHANGELOG = [
-    "update now works on Render",
-    "AutoVoice: good morning / good night / hi / how are you fixed",
-    "AutoVoice: a different girl voice every time",
+    "Songs: play, song, music, ytmp3, ytmp4, video fixed",
+    "Faster downloads",
+    "Update message comes once per code change",
+    "Update message is now a swipe card",
 ];
 
 const updater = (() => {
@@ -74,15 +75,14 @@ const updater = (() => {
 
     function startUpdateWatcher({ repo, isEnabled, notify }) {
         if (timer) return;
-        let firstCheck = true;
         const check = async () => {
             if (!isEnabled()) return;
             try {
                 const info = await updateStatus(repo);
                 // a commit made shortly before this start was just deployed
-                const deployed = firstCheck && !info.isNew && Date.now() - info.date < 30 * 60 * 1000;
-                if ((info.isNew || deployed) && info.sha !== notifiedSha && await notify({ ...info, deployed })) notifiedSha = info.sha;
-                if (isConnected) firstCheck = false;
+                const deployed = !info.isNew;
+                const key = `${deployed ? "done" : "new"}:${info.sha}`;
+                if (key !== notifiedSha && await notify({ ...info, deployed, key })) notifiedSha = key;
             } catch (err) {
                 console.log("[UPDATE] Check fail:", err?.message || err);
             }
@@ -655,7 +655,38 @@ function formatUptime(ms) {
     return `${h}h ${m}m ${s}s`;
 }
 
-function runCmd(bin, args, timeoutMs = 45000) {
+// yt-dlp is not installed on Render, so the official program is downloaded once at start
+let ytdlpJob = null;
+function getYtdlp() {
+    if (!ytdlpJob) ytdlpJob = (async () => {
+        if (await spawnCmd("yt-dlp", ["--version"], 15000)) return "yt-dlp";
+        const file = path.join(os.tmpdir(), "rahul-yt-dlp");
+        if (await spawnCmd(file, ["--version"], 30000)) return file;
+        const name = process.platform === "win32" ? "yt-dlp.exe" : process.arch === "arm64" ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
+        const res = await fetch(`https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`, { signal: AbortSignal.timeout(120000) });
+        if (!res.ok) throw new Error(`yt-dlp download HTTP ${res.status}`);
+        fs.writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()), { mode: 0o755 });
+        fs.renameSync(`${file}.part`, file);
+        console.log("[YTDLP] Ready");
+        return file;
+    })().catch((err) => { console.log("[YTDLP]", err?.message || err); ytdlpJob = null; return null; });
+    return ytdlpJob;
+}
+
+async function runCmd(bin, args, timeoutMs = 45000) {
+    if (bin !== "yt-dlp") return spawnCmd(bin, args, timeoutMs);
+    const program = await getYtdlp();
+    if (!program) return null;
+    const extra = ["--js-runtimes", `node:${process.execPath}`, "--socket-timeout", "15"];
+    // optional: YouTube cookies.txt content, if YouTube blocks the server
+    if (process.env.YTDLP_COOKIES) {
+        const cookies = path.join(os.tmpdir(), "rahul-cookies.txt");
+        try { fs.writeFileSync(cookies, process.env.YTDLP_COOKIES); extra.push("--cookies", cookies); } catch {}
+    }
+    return spawnCmd(program, [...extra, ...args], timeoutMs);
+}
+
+function spawnCmd(bin, args, timeoutMs = 45000) {
     return new Promise((resolve) => {
         const proc = spawn(bin, args);
         const out = [];
@@ -664,7 +695,7 @@ function runCmd(bin, args, timeoutMs = 45000) {
             if (!done) { done = true; try { proc.kill("SIGKILL"); } catch {} resolve(null); }
         }, timeoutMs);
         proc.stdout.on("data", (d) => out.push(d));
-        proc.stderr.resume();
+        proc.stderr.on("data", (d) => { if (/^ERROR/m.test(String(d))) console.log("[CMD]", String(d).trim().slice(0, 300)); });
         proc.on("error", (err) => { console.log(`[CMD] ${bin} did not start:`, err?.message || err); if (!done) { done = true; clearTimeout(timer); resolve(null); } });
         proc.on("close", (code) => {
             if (done) return;
@@ -1317,6 +1348,24 @@ async function sendSettingsCards(sock, jid, changed) {
     ]);
 }
 
+// ===================== UPDATE: SWIPE CARD STYLE =====================
+async function sendUpdateCards(sock, jid, info, state) {
+    const heading = { new: "🆕 New update available!", updated: "✅ Bot updated!", latest: "✅ The bot is on the latest code." }[state];
+    const version = info.sha.slice(0, 7);
+    const note = info.message || "No message";
+    const changes = state === "new" ? ["Tap Update now to install"] : CHANGELOG.map((c) => `• ${c}`);
+    const buttons = [quickButton("🚀 Update now", "update now"), quickButton("🔍 Check update", "update")];
+    try {
+        await sendCarousel(sock, jid, `${CONFIG.BOT_NAME} - ${heading}`, [
+            { text: cardBox("update", [heading, `📝 ${note}`, `🔖 Version: ${version}`]), buttons },
+            { text: cardBox("what changed", changes), buttons },
+        ]);
+    } catch (err) {
+        console.log("[UPDATE] Card failed:", err?.message || err);
+        await sock.sendMessage(jid, { text: [`${heading}`, `📝 ${note}`, `Version: ${version}`, "", ...changes].join("\n") });
+    }
+}
+
 // ===================== LISTCMD =====================
 function buildListCmd() {
     const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
@@ -1609,7 +1658,7 @@ function findStreamUrlDeep(node, keys, depth = 0) {
 
 async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto") {
     const ep = `${endpointPrefix}${encodeURIComponent(targetValue)}`;
-    const res = await fetch(ep, { headers: { Accept: "application/json, */*", "User-Agent": "Mozilla/5.0" } });
+    const res = await fetch(ep, { headers: { Accept: "application/json, */*", "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(45000) });
     if (!res.ok) return null;
     const ct = (res.headers.get("content-type") || "").toLowerCase();
     if (ct.includes("video/") || ct.includes("audio/")) {
@@ -1623,7 +1672,7 @@ async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto
         "audio_url", "audioUrl", "mp3", "video_url", "videoUrl", "hd", "sd", "download_url", "media_url", "url", "link", "stream",
     ]);
     if (!mediaUrl) return null;
-    const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: targetValue } });
+    const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: targetValue }, signal: AbortSignal.timeout(60000) });
     if (!dl.ok) return null;
     const buf = Buffer.from(await dl.arrayBuffer());
     if (!isValidMediaBuffer(buf, 4096)) return null;
@@ -1631,7 +1680,23 @@ async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto
     return { buffer: buf, url: mediaUrl, isAudio, title: json.title || json.data?.title || "" };
 }
 
+async function ytdlpVideo(url) {
+    const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
+    // format 18 is a ready 360p MP4: no merging, so it is the quickest
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url], 90000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    return buf && isValidMediaBuffer(buf) ? { buffer: buf, isAudio: false } : null;
+}
+
 async function fetchMediaFromUrl(url, mode = "auto") {
+    if (mode !== "audio" && /youtube\.com|youtu\.be/i.test(url)) {
+        const quick = await ytdlpVideo(url).catch(() => null);
+        if (quick) return quick;
+        const worker = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video").catch(() => null);
+        if (worker?.buffer) return { buffer: worker.buffer, isAudio: false };
+    }
     const isFb = /(fb\.watch|facebook\.com)/i.test(url);
     const isIg = /instagram\.com/i.test(url);
 
@@ -1659,7 +1724,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
             const json = await res.json().catch(() => null);
             const mediaUrl = findStreamUrlDeep(json, ["audio_url", "video_url", "download_url", "url", "link"]);
             if (!mediaUrl) continue;
-            const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url } });
+            const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
             if (!dl.ok) continue;
             const buf = Buffer.from(await dl.arrayBuffer());
             if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
@@ -1680,12 +1745,13 @@ async function fetchMediaFromUrl(url, mode = "auto") {
                     method: "POST",
                     headers: { "Content-Type": "application/json", Accept: "application/json" },
                     body: JSON.stringify(body),
+                    signal: AbortSignal.timeout(5000),
                 });
                 if (!res.ok) continue;
                 const data = await res.json().catch(() => null);
                 const mediaUrl = data?.url || data?.picker?.[0]?.url;
                 if (!mediaUrl) continue;
-                const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url } });
+                const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
                 if (!dl.ok) continue;
                 const buf = Buffer.from(await dl.arrayBuffer());
                 if (isValidMediaBuffer(buf)) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
@@ -1776,7 +1842,7 @@ async function fetchYts2Results(query) {
 async function downloadValidatedAudio(url, isVideoKind = false) {
     if (!url) return null;
     try {
-        const dl = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", Accept: "*/*" } });
+        const dl = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", Accept: "*/*" }, signal: AbortSignal.timeout(30000) });
         if (!dl.ok) return null;
         const ct = (dl.headers.get("content-type") || "").toLowerCase();
         if (ct.includes("text/html") || ct.includes("application/json")) return null;
@@ -1832,6 +1898,34 @@ function firstGood(sources, waitMs) {
     });
 }
 
+// YouTube often blocks cloud servers, so the same song name is also searched on SoundCloud
+const songTitles = new Map();
+const videoKey = (url) => url.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1] || url;
+function rememberTitle(url, title) {
+    if (!url || !title) return;
+    songTitles.set(videoKey(url), title);
+    if (songTitles.size > 200) songTitles.delete(songTitles.keys().next().value);
+}
+async function soundcloudAudio(watchUrl) {
+    let title = songTitles.get(videoKey(watchUrl));
+    if (!title) {
+        const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`, { signal: AbortSignal.timeout(8000) });
+        title = res.ok ? (await res.json()).title : "";
+    }
+    const search = String(title || "").split("|").slice(0, 2).join(" ").replace(/\(.*?\)|\[.*?\]|full song|official|video|lyrical/gi, " ").replace(/\s+/g, " ").trim();
+    if (!search) return null;
+    const base = `rahul-sc-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    // longer than 60s, so 30 second previews are skipped
+    await runCmd("yt-dlp", ["--no-warnings", "--match-filter", "duration>60 & duration<900", "--max-downloads", "1", "-f", "ba[ext=mp3]/ba[ext=m4a]/ba", "-o", path.join(os.tmpdir(), `${base}.%(ext)s`), `scsearch5:${search}`], 60000);
+    const name = fs.readdirSync(os.tmpdir()).find((f) => f.startsWith(base) && !/\.(part|ytdl)$/.test(f));
+    if (!name) return null;
+    const file = path.join(os.tmpdir(), name);
+    const raw = fs.readFileSync(file);
+    try { fs.unlinkSync(file); } catch {}
+    const mp3 = await transcodeToCleanMp3(raw);
+    return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
+}
+
 function fastAudio(watchUrl) {
     const sources = [() => ytdlpM4a(watchUrl)];
     if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(async () => {
@@ -1839,8 +1933,10 @@ function fastAudio(watchUrl) {
         const mp3 = video?.buffer ? await transcodeToCleanMp3(video.buffer) : null;
         return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
     });
+    if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(() => soundcloudAudio(watchUrl));
     sources.push(() => slowAudio(watchUrl));
-    return firstGood(sources, 8000);
+    // always answer within 100 seconds, even if every server hangs
+    return Promise.race([firstGood(sources, 7000), new Promise((r) => setTimeout(r, 100000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
@@ -1886,6 +1982,7 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
             const video = items[0];
             finalUrl = video.url || video.link || (video.videoId ? `https://youtu.be/${video.videoId}` : query);
             title = video.title || video.name || "YouTube Video";
+            rememberTitle(finalUrl, title);
             thumbUrl = video.thumbnails?.find((t) => t.width === 320)?.url || video.thumbnails?.[0]?.url || video.thumbnail || null;
         } catch (err) {
             return reply(`❌ Play search error: ${err?.message || "error"}`);
@@ -1972,14 +2069,6 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
 async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
-    if (kind === "video") {
-        const workerVideo = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, query, "video").catch(() => null);
-        if (workerVideo?.buffer && isValidMediaBuffer(workerVideo.buffer, 4096)) {
-            await sendVideoSafe(sock, remoteJid, workerVideo.buffer, { caption: `🎬 *${workerVideo.title || query}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
-            return;
-        }
-    }
-
     let items = [];
     try { items = await fetchYts2Results(query); } catch (err) { return reply(`❌ *${kind.toUpperCase()}* API error: ${err?.message || "error"}`); }
     const first = items[0] || null;
@@ -1987,16 +2076,15 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const label = first.title || first.name || query;
     const watchUrl = first.url || first.link || (first.videoId ? `https://youtu.be/${first.videoId}` : "");
 
+    rememberTitle(watchUrl, label);
     if (kind === "video") {
-        const videoUrl = findStreamUrlDeep(first, ["video_url", "videoUrl", "download_url", "url", "stream"]);
-        const videoMedia = videoUrl ? { buffer: Buffer.from(await (await fetch(videoUrl)).arrayBuffer()) } : await fetchMediaFromUrl(watchUrl, "video");
+        const videoMedia = await fetchMediaFromUrl(watchUrl, "video");
         if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
             await sendVideoSafe(sock, remoteJid, videoMedia.buffer, { caption: `🎬 *${label}*\n⚡ ${CONFIG.BOT_NAME}` }, { quoted: msg });
             return;
         }
     } else {
-        const audioUrl = findStreamUrlDeep(first, ["audio_url", "audioUrl", "download_url", "stream", "mp3"]);
-        const audio = (await downloadValidatedAudio(audioUrl, false)) || (await tryFallbackAudioByWatchUrl(watchUrl));
+        const audio = await tryFallbackAudioByWatchUrl(watchUrl);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype, ptt: false }, { quoted: msg });
             return;
@@ -2499,7 +2587,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         }
                         await reply(`🔄 Checking GitHub repo *${CONFIG.GITHUB_REPO_LABEL}*...`);
                         const info = await updater.updateStatus(CONFIG.GITHUB_REPO);
-                        await reply(`${info.isNew ? "🆕 *New update available!*" : "✅ The bot is on the latest code."}\nLatest: \`${info.sha.slice(0, 7)}\`\n📝 ${info.message || "No message"}${info.isNew ? `\n\nSend: *${dp()}update now*` : ""}`);
+                        await sendUpdateCards(sock, remoteJid, info, info.isNew ? "new" : "latest");
                     } catch (err) { await reply(`❌ Update failed: ${err?.message || "error"}`); }
                     break;
                 }
@@ -3022,16 +3110,13 @@ async function startBot() {
             isEnabled: () => settings.autoupdate,
             notify: async (info) => {
                 if (!isConnected || !activeSock?.user?.id) return false;
-                const owner = normalizeJid(activeSock.user.id);
-                if (info.deployed) {
-                    await activeSock.sendMessage(owner, { text: `✅ ${CONFIG.BOT_NAME} updated!\n📝 ${info.message || info.sha.slice(0, 7)}\nVersion: ${info.sha.slice(0, 7)}\n\n🛠️ What changed:\n${CHANGELOG.map((c) => `• ${c}`).join("\n")}` });
-                    return true;
-                }
-                await activeSock.sendMessage(owner, { text: `🆕 ${CONFIG.BOT_NAME} new update on GitHub!\n📝 ${info.message || info.sha.slice(0, 7)}\n\nSend: ${dp()}update now` });
-                if (settings.buttons) await sendPollButtons(activeSock, owner, [
-                    { id: `${CONFIG.PREFIX}update now`, text: "🚀 Update now" },
-                    { id: `${CONFIG.PREFIX}update`, text: "🔍 Check update" },
-                ], "🆕 Update available").catch(() => {});
+                const sent = Array.isArray(settings.updateNotified) ? settings.updateNotified : [];
+                if (sent.includes(info.key)) return true;
+                // without GITHUB_TOKEN nothing is remembered, so only fresh commits are announced
+                if (info.deployed && !process.env.GITHUB_TOKEN && Date.now() - info.date > 30 * 60 * 1000) return true;
+                await sendUpdateCards(activeSock, normalizeJid(activeSock.user.id), info, info.deployed ? "updated" : "new");
+                settings.updateNotified = [...sent, info.key].slice(-20);
+                saveSettings(settings);
                 return true;
             },
         });
@@ -3057,6 +3142,7 @@ process.once("SIGINT", shutdown);
 
 startHealthServer();
 printLedBanner(0, "BOOTING");
+getYtdlp(); // prepared in the background, so the first song is quick
 restoreSettings().finally(startBot);
 
 // ===================== RAHUL AI CARD IMAGES (do not edit) =====================
