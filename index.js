@@ -21,13 +21,11 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.1.0";
+const BOT_RELEASE = "V1.2.0";
 const CHANGELOG = [
-    "Media command speed and cache improvements",
-    "Play, song, music and video search handling improved",
-    "MP3 and MP4 download fallback handling improved",
-    "AutoDL and media captions cleaned up",
-    "Update cards now show release version and commit",
+    "New OmegaTech download API for play, song, video, Instagram and Facebook",
+    "Old slow download APIs removed",
+    "Fixed the broken video file error",
     "All existing commands retained",
 ];
 
@@ -113,9 +111,7 @@ const CONFIG = {
     GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || "").trim(),
     GEMINI_MODEL: String(process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
     YTS2_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
-    FB_API_URL: "https://api.sayan-nexuswork.workers.dev/facebook?url=",
-    INSTA_API_URL: "https://api.sayan-nexuswork.workers.dev/insta?url=",
-    VIDEO_API_URL: "https://api.sayan-nexuswork.workers.dev/video?query=",
+    OMEGA_API_URL: "https://api.omegatech.app/api/download",
     PORT: Number(process.env.PORT || 8000),
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
@@ -145,6 +141,7 @@ const DEFAULT_SETTINGS = {
     menuImageMode: "multi",
     noprefix: true,
     prefix: ".",
+    statusCaption: "",
     botName: CONFIG.BOT_NAME,
     ownerName: CONFIG.OWNER_NAME,
     ownerNumber: CONFIG.OWNER_NUMBER,
@@ -241,7 +238,7 @@ async function gistApi(url, method = "GET", body) {
 }
 
 async function restoreSettings() {
-    if (!process.env.GITHUB_TOKEN) return console.log("[SETTINGS] GITHUB_TOKEN not set: settings reset on restart.");
+    if (!String(process.env.GITHUB_TOKEN || "").trim()) { gistError = "GITHUB_TOKEN missing; persistent backup is unavailable"; console.log("[SETTINGS]", gistError); return; }
     for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
             let found;
@@ -271,7 +268,7 @@ async function restoreSettings() {
 }
 
 function storageStatus() {
-    if (!process.env.GITHUB_TOKEN) return "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
+    if (!String(process.env.GITHUB_TOKEN || "").trim()) return "❌ NOT permanent: add GITHUB_TOKEN with the gist scope in your hosting Environment";
     if (!gistReady || gistError) return `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
     return "✅ Saved permanently (stays after restart and update)";
 }
@@ -309,8 +306,6 @@ function syncConfigFromSettings() {
     if (settings.menuImage) CONFIG.MENU_IMAGE = String(settings.menuImage);
     if (settings.aliveImage) CONFIG.ALIVE_IMAGE = String(settings.aliveImage);
     CONFIG.STARTUP_IMAGE = CONFIG.MENU_HEADER_IMAGE = CONFIG.MENU_IMAGE;
-    settings.menuStyle = "default";
-    settings.themeId = 1;
 }
 syncConfigFromSettings();
 
@@ -772,7 +767,7 @@ function toWhatsAppMp4(input) {
         };
         run(["-hide_banner", "-i", base], (_c, info, err) => {
             // ffmpeg not installed: send the file as it is
-            if (err?.code === "ENOENT") { console.log("[FFMPEG] not installed"); clean(); return resolve(null); }
+            if (err?.code === "ENOENT") { clean(); return resolve(input); }
             const video = info.split("\n").find((l) => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
             if (!video) { clean(); return resolve(null); }
             const audio = info.split("\n").find((l) => /Stream #.*Audio:/.test(l));
@@ -1222,7 +1217,7 @@ function buildMenu2() {
             ["autoping on|off", "Changing ping styles"], ["autoread on|off", "Mark messages read"], ["menu3", "Tap to run menu"],
             ["sticker / toimg", "Image and sticker"], ["weather / wiki / define", "Lookups"], ["remind / poll / groupinfo / afk", "Utilities"], ["menutable on|off", "Table menu"], ["menuimg default|multi", "Card images"],
             ["update now / autoupdate on|off", "Updates"], ["clear", "Delete this chat"], ["settings", "Live ON/OFF toggles"],
-            ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
+            ["setprefix / changecaption / setimg / setaliveimg / setping", "Customize bot"],
             ["ping / ping2 / ping3 / stats / uptime / sysinfo / time", "Diagnostics"],
             ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
         ]),
@@ -1242,13 +1237,13 @@ function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
 
 // ===================== SWIPE CARD (CAROUSEL) MENU =====================
 const MENU2_CARDS = [
-    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "alive", "status", "repo", "owner", "jid", "uptime"]],
+    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "list2", "alive", "status", "repo", "owner", "jid", "uptime"]],
     ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
     ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define"]],
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
-    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
+    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
@@ -1401,6 +1396,18 @@ function buildListCmd() {
         "*╰───────────◆*",
     ].join("\n"));
     return [`📜 *${CONFIG.BOT_NAME} COMMAND LIST*`, ...blocks, `_Total: ${n} commands_`].join("\n\n");
+}
+
+// Alternative text command list; the original listcmd remains unchanged.
+function buildListCmd2() {
+    const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
+    let n = 0;
+    const blocks = singleMenuCards().map(([title, list], i) => [
+        `┌──〔 ${icons[i] || "📌"} ${title} 〕`,
+        ...list.map(c => `│ ${String(++n).padStart(2, "0")} • ${dp()}${c}`),
+        "└──────────────◇"
+    ].join("\n"));
+    return [`📜 *${CONFIG.BOT_NAME} | LIST 2*`, ...blocks, `_Total: ${n} commands_`].join("\n\n");
 }
 
 // ===================== MENU2: CATEGORY LIST STYLE =====================
@@ -1659,57 +1666,93 @@ function extractFirstUrl(text = "") {
     return m ? m[0].replace(/[)>\].,]+$/, "") : null;
 }
 
-function findStreamUrlDeep(node, keys, depth = 0) {
-    if (!node || depth > 7) return "";
-    if (typeof node === "string") {
-        if (!/^https?:\/\//i.test(node)) return "";
-        if (/youtube\.com\/watch|youtu\.be\//i.test(node)) return "";
-        if (/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(node)) return "";
-        return node;
-    }
-    if (Array.isArray(node)) {
-        for (const item of node) { const found = findStreamUrlDeep(item, keys, depth + 1); if (found) return found; }
-        return "";
-    }
-    if (typeof node === "object") {
-        for (const k of keys) {
-            const val = node[k];
-            if (typeof val === "string" && /^https?:\/\//i.test(val) && !/youtube\.com\/watch|youtu\.be\//i.test(val) && !/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(val)) return val;
-        }
-        for (const v of Object.values(node)) { const found = findStreamUrlDeep(v, keys, depth + 1); if (found) return found; }
-    }
-    return "";
+// ===================== OMEGATECH DOWNLOAD API =====================
+// links expire quickly, so a reply is reused for 2 minutes only
+const omegaCache = new Map();
+function omegaResolve(url) {
+    const hit = omegaCache.get(url);
+    if (hit && Date.now() - hit.at < 2 * 60 * 1000) return hit.job;
+    const job = omegaRequest(url).then((r) => { if (!r) omegaCache.delete(url); return r; });
+    omegaCache.set(url, { job, at: Date.now() });
+    if (omegaCache.size > 50) omegaCache.delete(omegaCache.keys().next().value);
+    return job;
 }
 
-async function fetchFromWorkerEndpoint(endpointPrefix, targetValue, mode = "auto") {
-    const ep = `${endpointPrefix}${encodeURIComponent(targetValue)}`;
-    const res = await fetch(ep, { headers: { Accept: "application/json, */*", "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(45000) });
-    if (!res.ok) return null;
-    const ct = (res.headers.get("content-type") || "").toLowerCase();
-    if (ct.includes("video/") || ct.includes("audio/")) {
+async function omegaRequest(url) {
+    const q = encodeURIComponent(url);
+    const endpoints = [
+        `${CONFIG.OMEGA_API_URL}/all?action=resolve&url=${q}&engine=auto`,
+        `${CONFIG.OMEGA_API_URL}/All-downloader-v2?action=resolve&url=${q}`,
+    ];
+    for (const endpoint of endpoints) {
+        try {
+            const res = await fetch(endpoint, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const json = await res.json();
+            const data = json?.success ? json.data : null;
+            if (!data) throw new Error("no data");
+            const list = (type) => (data[type]?.length ? data[type] : (data.medias || []).filter((m) => m?.type === type));
+            // best quality up to 720p first, bigger files last
+            const rank = (m) => { const h = parseInt(m?.quality || m?.label, 10) || 480; return h <= 720 ? h : -h; };
+            const links = (items) => [...new Set(items.map((m) => m?.url).filter((u) => /^https?:/i.test(u || "")))];
+            const video = links([...list("video"), ...(data.qualities || [])].sort((a, b) => rank(b) - rank(a)).concat({ url: data.videoUrl }));
+            const audio = links([...list("audio"), { url: data.audioUrl }]);
+            if (video.length || audio.length) return { video, audio, title: data.title || "" };
+            throw new Error("no media links");
+        } catch (err) { console.log("[OMEGA]", err?.message || err); }
+    }
+    return null;
+}
+
+async function omegaDownload(link) {
+    try {
+        const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(60000) });
+        if (!res.ok) return null;
+        if (Number(res.headers.get("content-length") || 0) > 90 * 1024 * 1024) { await res.body?.cancel(); return null; }
         const buf = Buffer.from(await res.arrayBuffer());
-        if (isValidMediaBuffer(buf, 4096) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, isAudio: ct.includes("audio/") || mode === "audio" };
-        return null;
+        return isValidMediaBuffer(buf, 4096) ? buf : null;
+    } catch { return null; }
+}
+
+async function omegaVideo(url) {
+    const info = await omegaResolve(url);
+    if (!info) return null;
+    let silent = null;
+    for (const link of info.video.slice(0, 3)) {
+        const buf = await omegaDownload(link);
+        if (!buf || !hasVideoTrack(buf)) continue;
+        // WebM, or MP4 with a sound track
+        if (buf[0] === 0x1a || buf.includes("soun")) return { buffer: buf, isAudio: false };
+        silent = silent || buf;
     }
-    const json = await res.json().catch(() => null);
-    if (!json) return null;
-    if (mode !== "audio") {
-        for (const link of [...new Set(collectMediaLinks(json))].slice(0, 6)) {
-            const video = await downloadRealVideo(link);
-            if (video) return video;
+    if (!silent) return null;
+    // some qualities have no sound: join the separate audio file
+    const audio = info.audio[0] ? await omegaDownload(info.audio[0]) : null;
+    if (audio) {
+        const file = path.join(os.tmpdir(), `rahul-om-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`);
+        try {
+            fs.writeFileSync(file, audio);
+            const joined = await ffmpegConvert(silent, "mp4", ["-i", file, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest"]);
+            if (joined) return { buffer: joined, isAudio: false };
+        } finally { try { fs.unlinkSync(file); } catch {} }
+    }
+    return { buffer: silent, isAudio: false };
+}
+
+async function omegaAudio(url) {
+    const info = await omegaResolve(url);
+    for (const link of info?.audio.slice(0, 2) || []) {
+        const buf = await omegaDownload(link);
+        if (!buf || !isValidAudioBuffer(buf)) continue;
+        if (buf.subarray(4, 8).toString("ascii") === "ftyp") {
+            if (!hasVideoTrack(buf)) return { buffer: buf, mimetype: "audio/mp4", isAudio: true };
+        } else if (buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
+            return { buffer: buf, mimetype: "audio/mpeg", isAudio: true };
         }
-        return null;
+        const mp3 = await transcodeToCleanMp3(buf);
+        if (mp3) return { buffer: mp3, mimetype: "audio/mpeg", isAudio: true };
     }
-    const mediaUrl = findStreamUrlDeep(json, [
-        "audio_url", "audioUrl", "mp3", "video_url", "videoUrl", "hd", "sd", "download_url", "media_url", "url", "link", "stream",
-    ]);
-    if (!mediaUrl) return null;
-    const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: targetValue }, signal: AbortSignal.timeout(60000) });
-    if (!dl.ok) return null;
-    const buf = Buffer.from(await dl.arrayBuffer());
-    if (!isValidMediaBuffer(buf, 4096)) return null;
-    const isAudio = mode === "audio" || /\.(mp3|m4a|ogg|opus|wav)(\?|$)/i.test(mediaUrl);
-    return { buffer: buf, url: mediaUrl, isAudio, title: json.title || json.data?.title || "" };
+    return null;
 }
 
 const videoCache = new Map();
@@ -1728,34 +1771,16 @@ function ytdlpVideo(url) {
 }
 
 async function downloadYtVideo(url) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-video-"));
-    try {
-        const out = path.join(dir, "video.%(ext)s");
-        const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4",
-            "--max-filesize", "90M", "-f", "bv*[ext=mp4][height<=480]+ba[ext=m4a]/b[ext=mp4][height<=480]/b[ext=mp4]/b",
-            "--merge-output-format", "mp4", "-o", out, "--", url], 120000);
-        if (!ok) return null;
-        const name = fs.readdirSync(dir).find(n => /^video\.(mp4|webm|mkv|mov)$/i.test(n));
-        if (!name) return null;
-        const buf = fs.readFileSync(path.join(dir, name));
-        return hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
-    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+    const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
+    // format 18 = ready 360p MP4, merge lagat nahi
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url], 90000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
 // ===================== INSTAGRAM (more than one source) =====================
-// every http link in an API reply, video-looking ones first, never the post page itself
-function collectMediaLinks(node, found = [], depth = 0) {
-    if (!node || depth > 7) return found;
-    if (typeof node === "string") {
-        if (/^https?:\/\//i.test(node) && !/instagram\.com\/(p|reel|reels|tv|share)\//i.test(node) && !/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(node)) found.push(node);
-    } else if (typeof node === "object") {
-        for (const [key, value] of Object.entries(node)) {
-            if (!/thumb|cover|image|avatar|profile/i.test(key)) collectMediaLinks(value, found, depth + 1);
-        }
-    }
-    return found;
-}
-
 // true only for a video file (audio-only MP4 has no "vide" track)
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
@@ -1774,136 +1799,54 @@ async function downloadRealVideo(link) {
 }
 
 async function instagramMedia(url) {
-    // Only public Instagram posts/reels; preserve the original path, remove tracking.
-    const parsed = new URL(url);
-    if (!(parsed.hostname === "instagram.com" || parsed.hostname.endsWith(".instagram.com"))) return null;
-    const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
-    if (!match) return null;
-    const clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
-    const valid = (buf) => hasVideoTrack(buf) && isValidMediaBuffer(buf);
-    // Use a unique directory and let yt-dlp choose the actual output extension.
-    // This also avoids leaving partial files or assuming the output is always mp4.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-ig-"));
-    try {
-        const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-progress", "--socket-timeout", "15", "--retries", "2", "--max-filesize", "90M", "-f", "b[ext=mp4]/b", "-o", path.join(dir, "media.%(ext)s"), "--", clean], 90000);
-        if (ok !== null) {
-            for (const name of fs.readdirSync(dir)) {
-                if (!/^media\.(mp4|webm|mkv|mov)$/i.test(name)) continue;
-                const file = path.join(dir, name);
-                if (fs.statSync(file).size > 90 * 1024 * 1024) continue;
-                const buf = fs.readFileSync(file);
-                if (valid(buf)) return { buffer: buf, isAudio: false };
-            }
-        }
-        console.log("[INSTA] yt-dlp returned no valid video");
-    } catch (err) { console.log("[INSTA] yt-dlp:", err?.message || err); }
-    finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+    // remove tracking text such as ?avpt=... or ?igsh=...
+    const clean = url.split("?")[0].replace(/\/?$/, "/");
 
-    // Try the configured worker after the local downloader. Reject HTML/error pages.
-    try {
-        const res = await fetch(`${CONFIG.INSTA_API_URL}${encodeURIComponent(clean)}`, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json, video/*" }, signal: AbortSignal.timeout(20000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        if ((res.headers.get("content-type") || "").includes("video/")) {
-            const buf = Buffer.from(await res.arrayBuffer());
-            if (valid(buf)) return { buffer: buf, isAudio: false };
-        } else {
-            const data = await res.json();
-            for (const link of [...new Set(collectMediaLinks(data))].slice(0, 8)) {
-                const video = await downloadRealVideo(link);
-                if (video && valid(video.buffer)) return video;
-            }
-        }
-        console.log("[INSTA] worker returned no valid video");
-    } catch (err) { console.log("[INSTA] worker:", err?.message || err); }
+    // 1) yt-dlp
+    const file = path.join(os.tmpdir(), `rahul-ig-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "--max-filesize", "90M", "-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "-o", file, clean], 90000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    if (buf && hasVideoTrack(buf)) return { buffer: buf, isAudio: false };
 
-    // Public embed fallback: JSON decoding handles escaped slashes and Unicode.
+    // 2) public embed page
     try {
-        const res = await fetch(`${clean}embed/`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(20000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const html = await res.text();
-        const match = html.match(/"video_url"\s*:\s*("(?:[^"\\]|\\.)*")/);
-        if (match) {
-            const link = JSON.parse(match[1]);
-            const video = await downloadRealVideo(link);
-            if (video && valid(video.buffer)) return video;
+        const res = await fetch(`${clean}embed/captioned/`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(20000) });
+        const raw = (await res.text()).match(/video_url\\?":\\?"(.*?)\\?"/)?.[1];
+        if (raw) {
+            const video = await downloadRealVideo(raw.replace(/\\+\//g, "/").replace(/\\+u0026/g, "&"));
+            if (video) return video;
         }
     } catch (err) { console.log("[INSTA] embed:", err?.message || err); }
     return null;
 }
 
 async function fetchMediaFromUrl(url, mode = "auto") {
-    if (mode !== "audio" && /youtube\.com|youtu\.be/i.test(url)) {
-        const fast = await firstGood([
-            () => ytdlpVideo(url),
-            () => fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video"),
-        ], 0);
-        if (fast) return { buffer: fast.buffer, isAudio: false };
-    }
-    const isFb = /(fb\.watch|facebook\.com)/i.test(url);
-    const isIg = /instagram\.com/i.test(url);
+    const youtube = /youtube\.com|youtu\.be/i.test(url);
 
-    if (isFb) {
-        const fbRes = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, mode).catch(() => null);
-        if (fbRes?.buffer) return fbRes;
+    // 1) OmegaTech API
+    if (mode === "audio") {
+        const audio = await omegaAudio(url).catch(() => null);
+        if (audio) return audio;
     }
-    if (isIg) {
-        const igRes = await instagramMedia(url).catch(() => null);
-        if (igRes?.buffer) {
-            if (mode !== "audio") return igRes;
-            const mp3 = await transcodeToCleanMp3(igRes.buffer);
+    const video = await omegaVideo(url).catch(() => null);
+    if (video) {
+        if (mode !== "audio") return video;
+        const audio = await audioFromVideo(video.buffer);
+        if (audio) return { ...audio, isAudio: true };
+    }
+
+    // 2) backups without any API
+    if (/instagram\.com/i.test(url)) {
+        const ig = await instagramMedia(url).catch(() => null);
+        if (ig?.buffer) {
+            if (mode !== "audio") return ig;
+            const mp3 = await transcodeToCleanMp3(ig.buffer);
             if (mp3) return { buffer: mp3, isAudio: true };
         }
     }
-
-    const customApis = [process.env.AUTODL_API, process.env.YT_DL_API, process.env.AUDIO_DL_API].filter(Boolean);
-    for (const api of customApis) {
-        try {
-            const ep = api.includes("{url}") ? api.replace("{url}", encodeURIComponent(url)) : api;
-            const res = api.includes("{url}")
-                ? await fetch(ep, { headers: { Accept: "application/json, */*" } })
-                : await fetch(ep, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", Accept: "application/json" },
-                    body: JSON.stringify({ url, videoQuality: "720", downloadMode: mode === "audio" ? "audio" : "auto" }),
-                });
-            if (!res.ok) continue;
-            const json = await res.json().catch(() => null);
-            const mediaUrl = findStreamUrlDeep(json, ["audio_url", "video_url", "download_url", "url", "link"]);
-            if (!mediaUrl) continue;
-            const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
-            if (!dl.ok) continue;
-            const buf = Buffer.from(await dl.arrayBuffer());
-            if (isValidMediaBuffer(buf) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
-        } catch {}
-    }
-
-    const cobaltEndpoints = [
-        "https://api.cobalt.tools/api/json",
-        "https://api.cobalt.tools/",
-    ];
-    for (const ep of cobaltEndpoints) {
-        for (const body of [
-            { url, videoQuality: "720", downloadMode: mode === "audio" ? "audio" : "auto", audioFormat: "mp3" },
-            { url, vQuality: "720", isAudioOnly: mode === "audio" },
-        ]) {
-            try {
-                const res = await fetch(ep, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", Accept: "application/json" },
-                    body: JSON.stringify(body),
-                    signal: AbortSignal.timeout(5000),
-                });
-                if (!res.ok) continue;
-                const data = await res.json().catch(() => null);
-                const mediaUrl = data?.url || data?.picker?.[0]?.url;
-                if (!mediaUrl) continue;
-                const dl = await fetch(mediaUrl, { headers: { "User-Agent": "Mozilla/5.0", Referer: url }, signal: AbortSignal.timeout(60000) });
-                if (!dl.ok) continue;
-                const buf = Buffer.from(await dl.arrayBuffer());
-                if (isValidMediaBuffer(buf) && (mode === "audio" || hasVideoTrack(buf))) return { buffer: buf, url: mediaUrl, isAudio: mode === "audio" };
-            } catch {}
-        }
-    }
+    if (youtube && mode !== "audio") return ytdlpVideo(url);
 
     const tmpBase = path.join(os.tmpdir(), `rahul-yt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
     if (mode === "audio") {
@@ -1924,15 +1867,6 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         }
     }
 
-    // Last fallback: video worker API (ffmpeg makes the MP3 for audio)
-    if (/youtube\.com|youtu\.be/i.test(url)) {
-        const video = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, url, "video").catch(() => null);
-        if (video?.buffer) {
-            if (mode !== "audio") return { buffer: video.buffer, isAudio: false };
-            const mp3 = await transcodeToCleanMp3(video.buffer);
-            if (mp3) return { buffer: mp3, isAudio: true };
-        }
-    }
     return null;
 }
 
@@ -1942,58 +1876,27 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     if (!notifyOnFail && Date.now() - prev < 12000) return;
     if (autoDlDedupe.size > 1000) autoDlDedupe.clear();
     autoDlDedupe.set(key, Date.now());
-    const started = Date.now();
-    let sentVideo = false, sentAudio = false;
-    const log = (stage, err) => console.log(`[AUTODL] ${stage} ${Date.now() - started}ms`, err?.message || "");
     try {
-        const host = new URL(url).hostname.toLowerCase();
-        const youtube = host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com");
-        // Start audio independently: a failed or slow video must not block audio.
-        const audioJob = (async () => {
-            if (youtube) {
-                const audio = await tryFallbackAudioByWatchUrl(url).catch(err => { log("audio source failed", err); return null; });
-                if (audio?.buffer) return audio;
-            }
-            return null;
-        })();
-        const videoJob = (async () => {
-            const media = await fetchMediaFromUrl(url, "auto").catch(err => { log("media source failed", err); return null; });
-            if (!media?.buffer) return null;
-            if (media.isAudio) return { audio: media };
-            // Extract audio from the original before any WhatsApp video conversion.
-            const audio = youtube ? null : audioFromVideo(media.buffer).catch(err => { log("audio conversion failed", err); return null; });
-            return { video: media.buffer, audio };
-        })();
-        // Deliver YouTube audio as soon as it is ready, even if video is still downloading.
-        const earlyAudio = youtube ? audioJob.then(async audio => {
-            if (!audio?.buffer) return null;
-            try {
-                await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
-                sentAudio = true;
-            } catch (err) { log("audio send failed", err); }
-            return audio;
-        }) : null;
-        const media = await videoJob;
-        if (media?.video) {
-            try { sentVideo = await sendVideoSafe(sock, remoteJid, media.video, {}, { quoted: msg }); }
-            catch (err) { log("video send failed", err); }
+        const youtube = /youtube\.com|youtu\.be/i.test(url);
+        const media = await fetchMediaFromUrl(url, "auto");
+        let sent = false;
+        let audio = null;
+        if (media?.buffer && !media.isAudio) {
+            sent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
         }
-        if (earlyAudio) await earlyAudio;
-        let audio = sentAudio ? null : ((await media?.audio) || await audioJob);
-        if (!sentAudio && !audio?.buffer && media?.video && youtube) {
-            audio = await audioFromVideo(media.video).catch(err => { log("audio conversion failed", err); return null; });
-        }
+        if (youtube) audio = await tryFallbackAudioByWatchUrl(url);
+        if (!audio?.buffer && media?.buffer) audio = media.isAudio ? media : await audioFromVideo(media.buffer);
         if (audio?.buffer) {
-            try {
-                await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
-                sentAudio = true;
-            } catch (err) { log("audio send failed", err); }
+            await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
+            sent = true;
         }
-        log(`finished video=${sentVideo} audio=${sentAudio}`);
-        if (!sentVideo && !sentAudio && notifyOnFail) {
-            await sock.sendMessage(remoteJid, { text: "⚠️ Could not fetch the media. Try a public link; check the bot logs for details." }, { quoted: msg }).catch(() => {});
+        if (!sent && notifyOnFail) {
+            await sock.sendMessage(remoteJid, { text: "⚠️ Could not fetch the media. Try a public link." }, { quoted: msg }).catch(() => {});
         }
-    } catch (err) { log("failed", err); }
+    } catch (err) {
+        console.log("[AUTODL]", err?.stack || err?.message || err);
+        if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL could not retrieve this media. Make sure the post is public and try again." }, { quoted: msg }).catch(() => {});
+    }
 }
 
 function extractYts2Items(payload) {
@@ -2074,20 +1977,12 @@ function tryFallbackAudioByWatchUrl(watchUrl) {
 }
 
 async function ytdlpM4a(url) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-audio-"));
-    try {
-        const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4",
-            "--max-filesize", "90M", "-f", "ba[ext=m4a]/ba/b", "-o", path.join(dir, "audio.%(ext)s"), "--", url], 120000);
-        if (!ok) return null;
-        const name = fs.readdirSync(dir).find(n => /^audio\.(m4a|mp3|webm|opus|ogg|mp4|aac|wav|flac)$/i.test(n));
-        if (!name) return null;
-        const buf = fs.readFileSync(path.join(dir, name));
-        if (!isValidAudioBuffer(buf, 1024)) return null;
-        if (buf.subarray(4, 8).toString("ascii") === "ftyp") return { buffer: buf, mimetype: "audio/mp4" };
-        if (name.endsWith(".mp3")) return { buffer: buf, mimetype: "audio/mpeg" };
-        const mp3 = await transcodeToCleanMp3(buf);
-        return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
-    } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+    const file = path.join(os.tmpdir(), `rahul-fast-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.m4a`);
+    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "-f", "ba[ext=m4a]", "-o", file, url], 60000);
+    let buf = null;
+    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
+    try { fs.unlinkSync(file); } catch {}
+    return isValidAudioBuffer(buf) ? { buffer: buf, mimetype: "audio/mp4" } : null;
 }
 
 // starts the next source when the current one fails or is slow; first good result wins
@@ -2147,12 +2042,13 @@ async function audioFromVideo(buffer) {
 }
 
 function fastAudio(watchUrl) {
-    const sources = [() => ytdlpM4a(watchUrl)];
-    if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(async () => {
-        const video = await fetchFromWorkerEndpoint(CONFIG.VIDEO_API_URL, watchUrl, "video");
+    const youtube = /youtube\.com|youtu\.be/i.test(watchUrl);
+    const sources = [() => omegaAudio(watchUrl), () => ytdlpM4a(watchUrl)];
+    if (youtube) sources.push(async () => {
+        const video = await omegaVideo(watchUrl);
         return video?.buffer ? audioFromVideo(video.buffer) : null;
     });
-    if (/youtube\.com|youtu\.be/i.test(watchUrl)) sources.push(() => soundcloudAudio(watchUrl));
+    if (youtube) sources.push(() => soundcloudAudio(watchUrl));
     sources.push(() => slowAudio(watchUrl));
     // always answer within 100 seconds, even if every server hangs
     const timed = sources.map((source, i) => async () => {
@@ -2161,7 +2057,7 @@ function fastAudio(watchUrl) {
         console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         return result;
     });
-    return Promise.race([firstGood(timed, 0), new Promise((r) => setTimeout(r, 180000, null).unref())]);
+    return Promise.race([firstGood(timed, 20000), new Promise((r) => setTimeout(r, 180000, null).unref())]);
 }
 
 async function slowAudio(watchUrl) {
@@ -2312,10 +2208,7 @@ async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
 
     rememberTitle(watchUrl, label);
     if (kind === "video") {
-        const videoMedia = await firstGood([
-            () => ytdlpVideo(watchUrl),
-            () => fetchMediaFromUrl(watchUrl, "video"),
-        ], 0);
+        const videoMedia = await fetchMediaFromUrl(watchUrl, "video");
         if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
             await sendVideoSafe(sock, remoteJid, videoMedia.buffer, {}, { quoted: msg });
             return;
@@ -2393,7 +2286,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme", "autobgm", "autovoice",
+    "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme", "autobgm", "autovoice",
     "autostatusview", "alwaysonline", "autodl", "autoreact",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2409,7 +2302,7 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    card: "Swipe card menu", simple: "Simple text menu", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple2: "Numbered command list", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
@@ -2418,6 +2311,8 @@ async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
+        if (theme === "simple2") return await sock.sendMessage(jid, { text: buildListCmd() });
         if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
         if (theme === "list") return await sendMenu2List(sock, jid, userName);
@@ -2448,7 +2343,7 @@ function isOwnerNumber(msg) {
 // these change the shared bot, so only the main owner can use them
 const ADMIN_COMMANDS = new Set([
     "setup",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
+    "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
     "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
@@ -2733,25 +2628,44 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 continue;
             }
 
-            const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-            const isReplyToStatus = Boolean(quotedStatus) && (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" || Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
-            if (canUse && isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
+            const replyContext = unwrapMessageNode(msg.message)?.extendedTextMessage?.contextInfo;
+            const quotedStatus = unwrapMessageNode(replyContext?.quotedMessage || null);
+            const isReplyToStatus = replyContext?.remoteJid === "status@broadcast";
+            if (canUse && isReplyToStatus && quotedStatus && /^(send|sent|give)$/i.test(body.trim())) {
                 try {
+                    const statusCaption = String(
+                        quotedStatus.videoMessage?.caption ||
+                        quotedStatus.imageMessage?.caption ||
+                        quotedStatus.documentMessage?.caption ||
+                        quotedStatus.extendedTextMessage?.text ||
+                        settings.statusCaption || ""
+                    ).trim();
                     if (quotedStatus.videoMessage) {
                         const stream = await downloadContentFromMessage(quotedStatus.videoMessage, "video");
                         const chunks = [];
                         for await (const chunk of stream) chunks.push(chunk);
                         const videoBuf = Buffer.concat(chunks);
-                        await sock.sendMessage(remoteJid, { video: videoBuf }, { quoted: msg });
-                        const mp3Buf = await convertVideoToMp3(videoBuf);
-                        if (mp3Buf) await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                        if (!videoBuf.length) throw new Error("Empty status video");
+                        await sendVideoSafe(sock, remoteJid, videoBuf, statusCaption ? { caption: statusCaption } : {}, { quoted: msg });
+                        const mp3Buf = await transcodeToCleanMp3(videoBuf);
+                        if (mp3Buf) {
+                            await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                            if (statusCaption) await sock.sendMessage(remoteJid, { text: `📝 ${statusCaption}` }, { quoted: msg });
+                        }
                     } else if (quotedStatus.imageMessage) {
                         const stream = await downloadContentFromMessage(quotedStatus.imageMessage, "image");
                         const chunks = [];
                         for await (const chunk of stream) chunks.push(chunk);
-                        await sock.sendMessage(remoteJid, { image: Buffer.concat(chunks) }, { quoted: msg });
+                        const imageBuf = Buffer.concat(chunks);
+                        if (!imageBuf.length) throw new Error("Empty status image");
+                        await sock.sendMessage(remoteJid, { image: imageBuf, ...(statusCaption ? { caption: statusCaption } : {}) }, { quoted: msg });
+                    } else {
+                        await reply("❌ This status type is not supported. Reply to a photo or video status.");
                     }
-                } catch {}
+                } catch (err) {
+                    console.log("[STATUS SENDER]", err?.message || err);
+                    await reply("❌ Status download failed. Check the bot logs and try again.");
+                }
                 continue;
             }
 
@@ -2972,6 +2886,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "listcmd": { await reply(buildListCmd()); break; }
+                case "list2": { await reply(buildListCmd2()); break; }
                 case "clear": {
                     // Deleting cannot be undone, so this is owner only and takes no extra words
                     if (!(msg.key.fromMe || isOwner && !isExtra)) return reply("❌ Owner only command.");
@@ -3011,6 +2926,15 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         try { await sock.sendMessage(jid, { text: `📢 *${CONFIG.BOT_NAME} BROADCAST*\n\n${query}` }); sentCount += 1; } catch {}
                     }
                     await reply(`✅ Broadcast sent to *${sentCount}* users.`);
+                    break;
+                }
+                case "changecaption": {
+                    if (!isAdmin) return reply("❌ Owner only command.");
+                    if (!query) return reply(`Current status caption: ${settings.statusCaption || "(empty)"}\nUsage: ${dp()}changecaption Your caption\nClear: ${dp()}changecaption off`);
+                    settings.statusCaption = /^(off|clear|none)$/i.test(query.trim()) ? "" : query.trim();
+                    saveSettings(settings);
+                    await gistQueue;
+                    await reply(`${storageStatus()}\n${settings.statusCaption ? "✅ Status caption saved." : "✅ Custom status caption cleared."}`);
                     break;
                 }
                 case "setprefix": {
@@ -3170,10 +3094,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: ${cmd} <url>`);
                     await reply(`📥 Downloading ${cmd.toUpperCase()}...`);
-                    const media = await firstGood([
-                        () => ytdlpVideo(url),
-                        () => fetchMediaFromUrl(url, "video"),
-                    ], 0);
+                    const media = await fetchMediaFromUrl(url, "video");
                     if (!media?.buffer) return reply("❌ MP4 download failed. Try another public link.");
                     await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
                     break;
@@ -3189,9 +3110,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: fb <url>`);
                     await reply(`📥 Downloading FB...`);
-                    const fbMedia = await fetchFromWorkerEndpoint(CONFIG.FB_API_URL, url, "auto");
+                    const fbMedia = await fetchMediaFromUrl(url, "video");
                     if (fbMedia?.buffer) {
-                        await sendVideoSafe(sock, remoteJid, fbMedia.buffer, {}, { quoted: msg });
+                        await sendVideoSafe(sock, remoteJid, fbMedia.buffer, { caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
                     } else {
                         await runAutoDl(sock, remoteJid, msg, url, true);
                     }
