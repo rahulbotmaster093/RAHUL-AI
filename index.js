@@ -36,7 +36,6 @@ const BOT_RELEASE = "V1.2.1";
 const CHANGELOG = [
     "New OmegaTech download API for play, song, video, Instagram and Facebook",
     "Old slow download APIs removed",
-    "Improved public Instagram AutoDL and video/audio handling",
     "Short single-message restart and update notifications",
     "All existing commands retained",
 ];
@@ -139,7 +138,6 @@ const DEFAULT_SETTINGS = {
     autostatusview: true,
     alwaysonline: false,
     mode: "public",
-    autodl: true,
     autoreact: false,
     autoping: false,
     autoread: false,
@@ -340,7 +338,7 @@ let openedAt = 0;
 let shuttingDown = false;
 
 const extraSockets = new Map();
-const autoDlDedupe = new Map();
+const socialDownloadDedupe = new Map();
 
 // ===================== INLINE button.js HELPER =====================
 const numberMenus = new Map();
@@ -348,7 +346,6 @@ const pollButtons = new Map();
 
 const TOGGLES = [
     ["autostatusview", "👀 StatusView"],
-    ["autodl", "📥 AutoDL"],
     ["autoreact", "😍 AutoReact"],
     ["alwaysonline", "🟢 AlwaysOnline"],
     ["autoping", "🏓 AutoPing"],
@@ -372,7 +369,7 @@ function menuButtons(page = 1) {
         ],
         2: [
             cmd("play", "🎶"), cmd("ytplay", "▶️"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
-            cmd("yts2", "🔎"), cmd("ytmp3", "🎙️"), cmd("ytmp4", "🎞️"), cmd("insta", "📸"), cmd("fb", "📘"),
+            cmd("yts2", "🔎"), cmd("ytmp3", "🎙️"), cmd("ytmp4", "🎞️"), cmd("fb", "📘"),
             cmd("mp3", "🎚️"), cmd("image", "🖼️"), cmd("logo", "✨"), cmd("tourl", "☁️"),
             cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
             back,
@@ -448,7 +445,7 @@ function menuSections() {
         { title: "MEDIA & NEW TOOLS", rows: [
             row("play", "Play song"), row("ytplay", "YT play"), row("song", "Song search"), row("music", "Music API"),
             row("video", "Video API"), row("yts2", "YouTube search API"), row("ytmp3", "YouTube to MP3"),
-            row("ytmp4", "YouTube to MP4"), row("ymp4", "YT MP4 alias"), row("insta", "Instagram DL"), row("fb", "Facebook DL"),
+            row("ytmp4", "YouTube to MP4"), row("ymp4", "YT MP4 alias"), row("fb", "Facebook DL"),
             row("mp3", "Video to MP3"), row("image", "AI image"), row("logo", "AI logo maker"),
             row("tourl", "Upload media to URL"), row("tts", "Text to speech"), row("calc", "Calculator"),
             row("qr", "QR generator"), row("short", "URL shortener"), row("quote", "Random quote"),
@@ -1151,7 +1148,7 @@ async function sendBoxMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menutheme", "menu2", "allcmd", "status", "alive", "repo", "listcmd"]],
         ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autoping", "autoread", "menutable", "menuimg"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
-        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart", "clear", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
+        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart", "clear", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
@@ -1168,8 +1165,8 @@ async function sendTableMenu(sock, jid, userName) {
         ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "repo", "listcmd", "creact", "update", "restart"]],
         ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot", "menutable", "menuimg", "clear"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
-        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
-        ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autodl", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
+        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
+        ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
     ];
     const submessages = [{ messageType: 2, messageText: header }];
@@ -1214,7 +1211,7 @@ function buildMenu() {
             `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
+        box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
         box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
@@ -1239,7 +1236,7 @@ function buildMenu2() {
         guide("MEDIA & NEW TOOLS", [
             ["play / ytplay / song / music <q>", "Audio/song download"], ["video <q>", "Video download"],
             ["yts2 <q>", "YouTube search"], ["ytmp3 / ytmp4 / ymp4 <url>", "YT audio/video DL"],
-            ["insta / fb <url>", "Insta/FB DL"], ["tourl", "Media -> URL"],
+            ["fb <url>", "Facebook DL"], ["tourl", "Media -> URL"],
             ["mp3", "Video -> MP3"], ["image / logo", "AI image & logo"],
             ["tts / calc / qr / short / quote / dice / coin / fact / joke", "Extra utilities"],
             ["base64 / hash / uuid / reverse / translate / password / bmi / age / emojimix", "Text & dev tools"],
@@ -1253,13 +1250,13 @@ function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
 // ===================== SWIPE CARD (CAROUSEL) MENU =====================
 const MENU2_CARDS = [
     ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "list2", "alive", "status", "repo", "owner", "jid", "uptime"]],
-    ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
+    ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "fb"]],
     ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define"]],
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -1369,7 +1366,7 @@ async function sendSettingsCards(sock, jid, changed) {
     const nextImg = settings.menuImageMode === "default" ? "multi" : "default";
     await sendCarousel(sock, jid, `${changed ? `✅ ${changed}\n\n` : ""}⚙️ ${CONFIG.BOT_NAME} Settings — swipe ➡️`, [
         group("status", ["autostatusview", "alwaysonline", "autoreact"]),
-        group("media", ["autodl", "autovv", "autoread"]),
+        group("media", ["autovv", "autoread"]),
         group("chat", ["noprefix", "chatbot", "autoupdate"]),
         group("ping", ["autoping"]),
         {
@@ -1669,7 +1666,7 @@ function buildSettingsText() {
     ].join("\n\n");
 }
 
-// ===================== AUTODL & SOCIAL API HELPERS =====================
+// ===================== SOCIAL API HELPERS =====================
 function extractFirstUrl(text = "") {
     const m = text.match(/https?:\/\/[^\s]+/i);
     return m ? m[0].replace(/[)>\].,]+$/, "") : null;
@@ -1789,8 +1786,8 @@ async function downloadYtVideo(url) {
     return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
-// ===================== INSTAGRAM AUTODL (SAYAN + OMEGATECH + YT-DLP) =====================
-// Try Sayan first; fetchMediaFromUrl falls back to OmegaTech and yt-dlp.
+// ===================== INSTAGRAM MEDIA (SAYAN API) =====================
+// Social links Sayan endpoint vaprtat; OmegaTech ani yt-dlp backup aahet.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
@@ -1997,45 +1994,12 @@ async function fetchMediaFromUrl(url, mode = "auto") {
 
     // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
     // Fail zali tar khalche june backup chaltat.
-    const instagram = /instagram\.com/i.test(url);
     if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com|youtube\.com\/shorts\//i.test(url)) {
         const media = await sayanMedia(url, mode);
         if (media) return media;
-
-        // Instagram's public API can return HTTP 500. Try OmegaTech, then yt-dlp,
-        // so one provider outage does not make AutoDL fail immediately.
-        if (instagram) {
-            // OmegaTech supports Instagram and is a more reliable second provider
-            // than scraping Instagram directly with yt-dlp.
-            if (mode === "audio") {
-                const omegaAudioResult = await omegaAudio(url).catch((err) => {
-                    console.log("[INSTAGRAM][OMEGA-AUDIO]", err?.message || err);
-                    return null;
-                });
-                if (omegaAudioResult?.buffer) return omegaAudioResult;
-            } else {
-                const omegaVideoResult = await omegaVideo(url).catch((err) => {
-                    console.log("[INSTAGRAM][OMEGA-VIDEO]", err?.message || err);
-                    return null;
-                });
-                if (omegaVideoResult?.buffer) return omegaVideoResult;
-            }
-
-            // Last fallback: direct extraction, which can fail when Instagram
-            // requires a logged-in session or blocks anonymous server requests.
-            const video = await ytdlpVideo(url).catch((err) => {
-                console.log("[INSTAGRAM][YTDLP]", err?.message || err);
-                return null;
-            });
-            if (video?.buffer) {
-                if (mode !== "audio") return video;
-                const audio = await audioFromVideo(video.buffer).catch(() => null);
-                if (audio) return { ...audio, isAudio: true };
-            }
-        }
     }
 
-    // AutoDL mode for other platforms does not use OmegaTech.
+    // Auto mode ani social links sathi OmegaTech vaparat nahi.
     const useOmega = youtube && mode !== "auto";
     if (useOmega && mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
@@ -2073,12 +2037,12 @@ async function fetchMediaFromUrl(url, mode = "auto") {
     return null;
 }
 
-async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
+async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false) {
     const key = `${remoteJid}:${url}`;
-    const prev = autoDlDedupe.get(key) || 0;
+    const prev = socialDownloadDedupe.get(key) || 0;
     if (Date.now() - prev < 12000) return;
-    if (autoDlDedupe.size > 1000) autoDlDedupe.clear();
-    autoDlDedupe.set(key, Date.now());
+    if (socialDownloadDedupe.size > 1000) socialDownloadDedupe.clear();
+    socialDownloadDedupe.set(key, Date.now());
     try {
         const youtube = /youtube\.com|youtu\.be/i.test(url);
         const instagram = /instagram\.com/i.test(url);
@@ -2096,7 +2060,7 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
             // Extract audio from the downloaded video, not from the original Instagram page.
             if (videoSent && (instagram || youtube)) {
                 audio = await audioFromVideo(media.buffer).catch((err) => {
-                    console.log("[AUTODL][AUDIO-EXTRACT]", err?.message || err);
+                    console.log("[SOCIAL-DOWNLOAD][AUDIO-EXTRACT]", err?.message || err);
                     return null;
                 });
             }
@@ -2110,12 +2074,12 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
             sent = true;
         }
         if (!sent && notifyOnFail) {
-            const reason = `⚠️ AutoDL could not retrieve this media.${lastSayanError ? `\nAPI error: ${lastSayanError}` : ""}`;
+            const reason = `⚠️ Could not retrieve this media.${lastSayanError ? `\nAPI error: ${lastSayanError}` : ""}`;
             await sock.sendMessage(remoteJid, { text: reason }, { quoted: msg }).catch(() => {});
         }
     } catch (err) {
-        console.log("[AUTODL]", err?.stack || err?.message || err);
-        if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL error. Check server logs and make sure the link is public." }, { quoted: msg }).catch(() => {});
+        console.log("[SOCIAL-DOWNLOAD]", err?.stack || err?.message || err);
+        if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ Download failed. Check server logs and make sure the link is public." }, { quoted: msg }).catch(() => {});
     }
 }
 function extractYts2Items(payload) {
@@ -2506,12 +2470,12 @@ const KNOWN_COMMANDS = new Set([
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice",
-    "autostatusview", "alwaysonline", "autodl", "autoreact",
+    "autostatusview", "alwaysonline", "autoreact",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
     "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
-    "play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "insta", "fb",
+    "play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb",
     "image", "logo", "pair", "tourl", "upload", "geturl", "uguu",
     "tts", "calc", "qr", "short", "quote", "q", "stats",
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
@@ -2563,7 +2527,7 @@ function isOwnerNumber(msg) {
 const ADMIN_COMMANDS = new Set([
     "setup",
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
-    "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
+    "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact",
     "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
 
@@ -2813,7 +2777,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
 
             const toggleMap = {
-                toggle_autostatusview: "autostatusview", toggle_autodl: "autodl", toggle_autoreact: "autoreact",
+                toggle_autostatusview: "autostatusview", toggle_autoreact: "autoreact",
                 toggle_alwaysonline: "alwaysonline", toggle_autoping: "autoping", toggle_autoread: "autoread", toggle_noprefix: "noprefix",
                 toggle_chatbot: "chatbot", toggle_autovv: "autovv", toggle_autoupdate: "autoupdate", toggle_autobgm: "autobgm", toggle_autovoice: "autovoice",
             };
@@ -2888,14 +2852,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             const [cmdRaw, ...args] = candidateText.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && (args[0] === "2" || args[0] === "3")) cmd += args[0];
-
-            if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
-                const url = extractFirstUrl(body);
-                if (url && /(instagram\.com|fb\.watch|fb\.com|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
-                    await runAutoDl(sock, remoteJid, msg, url, true).catch((err) => console.log("[AUTODL]", err?.message || err));
-                    continue;
-                }
-            }
 
             // NoPrefix ON: only without prefix. OFF: only with prefix. Button and menu taps always work.
             if (!rescue && !fromMenu && !buttonMap[rawBody]) {
@@ -3263,7 +3219,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "autostatusview":
                 case "alwaysonline":
-                case "autodl":
                 case "autoreact":
                 case "autoping":
                 case "autoread":
@@ -3300,13 +3255,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
                     break;
                 }
-                case "insta": {
-                    const url = extractFirstUrl(query);
-                    if (!url) return reply(`Usage: insta <url>`);
-                    await reply(`📥 Downloading INSTA...`);
-                    await runAutoDl(sock, remoteJid, msg, url, true);
-                    break;
-                }
                 case "fb": {
                     const url = extractFirstUrl(query);
                     if (!url) return reply(`Usage: fb <url>`);
@@ -3315,7 +3263,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (fbMedia?.buffer) {
                         await sendVideoSafe(sock, remoteJid, fbMedia.buffer, { caption: `📘 *${CONFIG.BOT_NAME}* FB` }, { quoted: msg });
                     } else {
-                        await runAutoDl(sock, remoteJid, msg, url, true);
+                        await runSocialDownload(sock, remoteJid, msg, url, true);
                     }
                     break;
                 }
