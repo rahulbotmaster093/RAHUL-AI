@@ -1707,8 +1707,30 @@ function omegaResolve(url) {
     return job;
 }
 
+// Shorts / youtu.be links sathi normal watch link banvto
+function youtubeWatchUrl(url) {
+    const id = url.match(/(?:youtu\.be\/|shorts\/|live\/|[?&]v=)([\w-]{11})/)?.[1];
+    return id && /youtube\.com|youtu\.be/i.test(url) ? `https://www.youtube.com/watch?v=${id}` : url;
+}
+
+// OmegaTech cha YouTube endpoint: audio asleli ek MP4 deto
+async function omegaYouTube(url) {
+    try {
+        const res = await fetch(`${CONFIG.OMEGA_API_URL}/YouTube?action=download&url=${encodeURIComponent(youtubeWatchUrl(url))}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json())?.data;
+        if (!data?.url) throw new Error("no direct link");
+        const buf = await omegaDownload(data.url);
+        if (!buf || !hasVideoTrack(buf)) throw new Error("media download failed");
+        return { buffer: buf, isAudio: false };
+    } catch (err) {
+        console.log("[OMEGA-YT]", err?.message || err);
+        return null;
+    }
+}
+
 async function omegaRequest(url) {
-    const q = encodeURIComponent(url);
+    const q = encodeURIComponent(youtubeWatchUrl(url));
     const endpoints = [
         `${CONFIG.OMEGA_API_URL}/all?action=resolve&url=${q}&engine=auto`,
         `${CONFIG.OMEGA_API_URL}/All-downloader-v2?action=resolve&url=${q}`,
@@ -2036,7 +2058,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
     }
 
     // 2) backups without any API
-    if (youtube && mode !== "audio") return ytdlpVideo(url);
+    if (youtube && mode !== "audio") return (await omegaYouTube(url)) || ytdlpVideo(youtubeWatchUrl(url));
 
     const tmpBase = path.join(os.tmpdir(), `rahul-yt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
     if (mode === "audio") {
@@ -2090,7 +2112,7 @@ async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false
             await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
-        if (youtube && !audio?.buffer) audio = await ytdlpM4a(url).catch(() => null);
+        if (youtube && !audio?.buffer) audio = await ytdlpM4a(youtubeWatchUrl(url)).catch(() => null);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
