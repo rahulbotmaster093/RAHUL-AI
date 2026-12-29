@@ -1789,8 +1789,8 @@ async function downloadYtVideo(url) {
     return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
-// ===================== INSTAGRAM AUTODL (SAYAN API ONLY) =====================
-// Social links Sayan endpoint vaprtat; OmegaTech ani yt-dlp backup aahet.
+// ===================== INSTAGRAM AUTODL (SAYAN + OMEGATECH + YT-DLP) =====================
+// Try Sayan first; fetchMediaFromUrl falls back to OmegaTech and yt-dlp.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
@@ -2002,9 +2002,27 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         const media = await sayanMedia(url, mode);
         if (media) return media;
 
-        // Instagram's public API can return HTTP 500. Fall back to yt-dlp
+        // Instagram's public API can return HTTP 500. Try OmegaTech, then yt-dlp,
         // so one provider outage does not make AutoDL fail immediately.
         if (instagram) {
+            // OmegaTech supports Instagram and is a more reliable second provider
+            // than scraping Instagram directly with yt-dlp.
+            if (mode === "audio") {
+                const omegaAudioResult = await omegaAudio(url).catch((err) => {
+                    console.log("[INSTAGRAM][OMEGA-AUDIO]", err?.message || err);
+                    return null;
+                });
+                if (omegaAudioResult?.buffer) return omegaAudioResult;
+            } else {
+                const omegaVideoResult = await omegaVideo(url).catch((err) => {
+                    console.log("[INSTAGRAM][OMEGA-VIDEO]", err?.message || err);
+                    return null;
+                });
+                if (omegaVideoResult?.buffer) return omegaVideoResult;
+            }
+
+            // Last fallback: direct extraction, which can fail when Instagram
+            // requires a logged-in session or blocks anonymous server requests.
             const video = await ytdlpVideo(url).catch((err) => {
                 console.log("[INSTAGRAM][YTDLP]", err?.message || err);
                 return null;
@@ -2017,7 +2035,7 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         }
     }
 
-    // AutoDL ("auto" mode) ani social links sathi OmegaTech vaparat nahi.
+    // AutoDL mode for other platforms does not use OmegaTech.
     const useOmega = youtube && mode !== "auto";
     if (useOmega && mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
