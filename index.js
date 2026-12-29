@@ -161,7 +161,7 @@ const DEFAULT_SETTINGS = {
     afk: "",
     autoupdate: true,
     menutable: false,
-    menuTheme: "simple1",
+    menuTheme: "neo",
     autobgm: false,
     autovoice: false,
     bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
@@ -1176,50 +1176,6 @@ async function sendBoxMenu(sock, jid, userName) {
     return true;
 }
 
-// WhatsApp puts a "Download" gate on AI rich-table messages (richResponseMessage) from non-Meta senders.
-// So the table theme uses aligned monospace tables sent as normal text: they always open directly.
-function buildTableRows(title, list, cols) {
-    const headerRow = cols === 3 ? [title, "CMD", "LIST"] : [title, "CMD"];
-    const rows = [headerRow];
-    for (let i = 0; i < list.length; i += cols) {
-        if (cols === 3) rows.push([list[i], list[i + 1] || "", list[i + 2] || ""]);
-        else rows.push([list[i], list[i + 1] || ""]);
-    }
-    return rows;
-}
-
-function formatAsciiTable(rows) {
-    const cols = rows[0].length;
-    const widths = Array(cols).fill(0);
-    for (const row of rows) for (let j = 0; j < cols; j++) widths[j] = Math.max(widths[j], String(row[j] ?? "").length);
-    const formatLine = (row) => row.map((cell, j) => String(cell ?? "").padEnd(widths[j])).join(" | ").trimEnd();
-    return [formatLine(rows[0]), widths.map((w) => "-".repeat(w)).join("-+-"), ...rows.slice(1).map(formatLine)].join("\n");
-}
-
-async function sendTableMenu(sock, jid, userName) {
-    const groups = [
-        ["GENERAL", ["menu", "menu2", "allcmd", "status", "alive", "repo", "listcmd", "creact", "update", "restart"]],
-        ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "noprefix", "chatbot", "menutable", "menuimg", "clear"]],
-        ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time", "pair", "connect"]],
-        ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix"]],
-        ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
-        ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
-    ];
-    const parts = [`# ${CONFIG.BOT_NAME}`];
-    for (const [title, list] of groups) {
-        let ascii = formatAsciiTable(buildTableRows(title, list, 3));
-        if (ascii.split("\n").some((l) => l.length > 38)) ascii = formatAsciiTable(buildTableRows(title, list, 2));
-        parts.push(`\`\`\`\n${ascii}\n\`\`\``);
-    }
-    parts.push(`_Prefix: ${dp() || "off"} · ${groups.length} categories_`);
-    try {
-        await sock.sendMessage(jid, { text: parts.join("\n\n") });
-        return true;
-    } catch {
-        return sendBoxMenu(sock, jid, userName);
-    }
-}
-
 function buildMenu() {
     return [
         banner(),
@@ -1377,15 +1333,6 @@ async function sendThemedCards(sock, jid, theme, title, cards) {
                 sections: sections.filter((c) => c.buttons.length).map((c) => ({ title: c.name, rows: c.buttons.map((b) => ({ id: b.id, title: b.display_text })) })),
             }) }];
         return sendInteractive(sock, jid, imageMessage, info, buttons);
-    }
-    if (theme === "table") {
-        const parts = [`# ${head}`];
-        for (const c of sections) {
-            const items = c.commands.length ? c.commands : c.lines;
-            const ascii = formatAsciiTable(buildTableRows(c.name, items, 2));
-            parts.push(ascii.split("\n").some((l) => l.length > 38) ? `*${c.name}*\n${items.join("\n")}` : `\`\`\`\n${ascii}\n\`\`\``);
-        }
-        return sock.sendMessage(jid, { text: parts.join("\n\n") });
     }
     const text = theme === "simple"
         ? [banner(), head, ...sections.map((c) => box(c.name, [...c.lines, ...cmds(c.commands.map((x) => x.slice(dp().length)))]))]
@@ -2452,23 +2399,110 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)", table: "Table menu",
+    neo: "Neo card menu (new)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 // an old saved "simple2" now means "simple1", so the menu does not change after the update
-const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
+const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : "neo");
 async function sendSimple1Menu(sock, jid) {
     const commandList = buildListCmd().split("\n\n").slice(1).join("\n\n");
     return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
 
+// Neo card menu: photo card + compact overview + category dropdown & buttons (no Download gate)
+async function sendNeoMenu(sock, jid, userName) {
+    const cats = allCategories();
+    const prefix = dp() || "off";
+    const uptime = formatUptime(Date.now() - startTime);
+    const sampleMap = {
+        "MAIN": ["menu", "menu2", "alive"],
+        "DOWNLOAD": ["play", "song", "video"],
+        "SEARCH & AI": ["yts2", "image", "logo"],
+        "CONVERT": ["mp3", "tts", "sticker"],
+        "TOOLS": ["calc", "qr", "password"],
+        "FUN": ["quote", "joke", "dice"],
+        "SETTINGS": ["settings", "mode", "setprefix"],
+        "AUTO": ["autoping on/off", "autoread on/off", "autovv"],
+        "SYSTEM": ["ping", "uptime", "sysinfo"],
+        "CONNECT": ["pair", "connect"],
+    };
+    const overview = cats.map((c) => {
+        const sample = (sampleMap[c.title] || c.list.slice(0, 3)).map((x) => x.split(" ")[0]).join(" · ");
+        return `${c.emoji} *${c.title}* › ${sample}`;
+    }).join("\n");
+    const caption = [
+        `✦  *${boldSans(CONFIG.BOT_NAME.toUpperCase())}*  ✦`,
+        "_✦ Premium Menu ✦_",
+        "",
+        `👤 *User :* ${userName}`,
+        `👑 *Owner :* ${CONFIG.OWNER_NAME}`,
+        `⏱️ *Uptime :* ${uptime}`,
+        `⚡ *Mode :* ${String(settings.mode || "public").toUpperCase()}   ·   🔤 *Prefix :* ${prefix}`,
+        "",
+        "*▰▰▰  CATEGORIES  ▰▰▰*",
+        overview,
+    ].join("\n");
+
+    const catRows = cats.map((c, i) => ({
+        id: `${CONFIG.PREFIX}cat ${i + 1}`,
+        title: `${c.emoji} ${c.title}`,
+        description: `${c.list.length} commands`,
+    }));
+    const buttons = [
+        { name: "single_select", buttonParamsJson: JSON.stringify({
+            title: "📂 Open Menu",
+            sections: [
+                { title: "Select a category", rows: catRows },
+                { title: "Popular", rows: [
+                    { id: `${CONFIG.PREFIX}menu2`, title: "📖 Detailed Menu V2", description: "Commands with descriptions" },
+                    { id: `${CONFIG.PREFIX}allcmd`, title: "📜 All Commands", description: "Full command list" },
+                    { id: `${CONFIG.PREFIX}ping`, title: "🏓 Ping", description: "Check bot speed" },
+                    { id: `${CONFIG.PREFIX}owner`, title: "👑 Owner", description: "Contact owner" },
+                ] },
+            ],
+        }) },
+        quickButton("🏓 Ping", "ping"),
+        quickButton("⚙️ Settings", "settings"),
+    ];
+
+    const footerText = `${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)}`;
+    try {
+        const imageMessage = await prepareImage(sock, CONFIG.MENU_IMAGE);
+        const message = proto.Message.fromObject({
+            interactiveMessage: {
+                header: { hasMediaAttachment: true, imageMessage },
+                body: { text: caption },
+                footer: { text: footerText },
+                nativeFlowMessage: { buttons },
+            },
+        });
+        await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
+        return;
+    } catch (err) {
+        console.log("[NEO MENU] Interactive card failed:", err?.message || err);
+    }
+
+    // Fallback 1: image + numbered category list (reply with 1-10 by quoting this message)
+    const numberedCaption = `${caption}\n\n*Category नंबर पाठवा (1-${cats.length}):*\n` + cats.map((c, i) => `*${i + 1}.* ${c.emoji} ${c.title}`).join("\n");
+    let sent = null;
+    try {
+        sent = await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption: numberedCaption });
+    } catch {
+        sent = await sock.sendMessage(jid, { text: numberedCaption });
+    }
+    if (sent?.key?.id) {
+        numberMenus.set(sent.key.id, catRows.map((r) => r.id));
+        if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
+    }
+}
+
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
+        if (theme === "neo") return await sendNeoMenu(sock, jid, userName);
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
         if (theme === "simple1") return await sendSimple1Menu(sock, jid);
-        if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
         if (theme === "list") return await sendMenu2List(sock, jid, userName);
         if (theme === "dashboard") return await sendMenu2Dash(sock, jid, userName);
@@ -3131,12 +3165,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "menu": { await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
                 case "menutheme": {
-                    const requestedTheme = (args[0] || "").toLowerCase();
+                    const rawTheme = (args[0] || "").toLowerCase();
+                    const requestedTheme = rawTheme === "new" ? "neo" : rawTheme;
                     const theme = requestedTheme === "simple" && ["1", "2"].includes(args[1])
                         ? `simple${args[1]}`
                         : requestedTheme.replace(/menu$/, "");
                     if (!MENU_THEMES[theme]) return reply(`🎨 Current: *${currentMenuTheme()}*\n\n${Object.entries(MENU_THEMES).map(([k, v]) => `${dp()}menutheme ${k} - ${v}`).join("\n")}`);
-                    settings.menuTheme = theme; settings.menutable = theme === "table"; saveSettings(settings);
+                    settings.menuTheme = theme; settings.menutable = false; saveSettings(settings);
                     await reply(`✅ Menu theme: *${MENU_THEMES[theme]}*. Send ${dp()}menu`);
                     break;
                 }
@@ -3154,12 +3189,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "menutable": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (["on", "off"].includes(stateArg)) {
-                        settings.menutable = stateArg === "on"; settings.menuTheme = stateArg === "on" ? "table" : "card"; saveSettings(settings);
-                        await reply(`✅ MenuTable *${stateArg.toUpperCase()}* — *${dp()}menu* now uses the ${settings.menutable ? "table style" : "swipe card style"}.`);
+                        settings.menutable = false; settings.menuTheme = stateArg === "on" ? "neo" : "card"; saveSettings(settings);
+                        await reply(`✅ Menu theme set to *${stateArg === "on" ? MENU_THEMES.neo : MENU_THEMES.card}* — send *${dp()}menu*`);
                         break;
                     }
-                    if (await sendTableMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0])) break;
-                    await buttonJs.send(sock, remoteJid, msg, { imageUrl: CONFIG.MENU_IMAGE, list: true, page: 1, title: menuTitle(1), text: buildMenu(), buttons: [{ id: "cmd_menu2", text: "📖 Menu V2" }, { id: "cmd_settings", text: "⚙️ Settings" }, { id: "cmd_ping", text: "🏓 Ping" }] });
+                    await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]);
                     break;
                 }
                 case "cat": {
