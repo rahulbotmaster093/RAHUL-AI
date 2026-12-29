@@ -259,83 +259,7 @@ function loadSettings() {
     return { ...DEFAULT_SETTINGS };
 }
 
-// ---- Permanent copy in a private WhatsApp group description (no token needed) ----
-// Render deletes local files on restart/redeploy, the WhatsApp group stays.
-const STORE_NAME = "RAHUL AI SETTINGS";
-const STORE_MARK = "RAHULCFG:";
-const STORE_LIMIT = 2048;
-let storeSock = null;
-let storeId = "";
-let storeReady = false;   // never upload before the old copy is read, or defaults would overwrite it
-let storeDirty = false;
-let storeError = "";
-let storeQueue = Promise.resolve();
-let storeBaseline = null;
-let storeTimer = null;
-
-const userPart = (jid) => String(jid || "").split(/[:@]/)[0];
-
-// only a group made by this number with nobody else in it is trusted
-function findStoreGroup(groups, sock) {
-    const me = [sock.user?.id, sock.user?.lid].map(userPart).filter(Boolean);
-    const mine = Object.values(groups).filter((g) => g.subject === STORE_NAME && g.participants?.length === 1
-        && [g.owner, g.ownerPn].some((j) => me.includes(userPart(j))));
-    return mine.find((g) => String(g.desc || "").startsWith(STORE_MARK)) || mine[0];
-}
-
-async function restoreSettings(sock) {
-    storeSock = sock;
-    if (storeReady) return pushSettings();
-    clearTimeout(storeTimer);
-    try {
-        let group = findStoreGroup(await sock.groupFetchAllParticipating(), sock);
-        if (!group) group = await sock.groupCreate(STORE_NAME, []);
-        const desc = String(group.desc || "");
-        if (desc.startsWith(STORE_MARK)) {
-            const saved = JSON.parse(Buffer.from(desc.slice(STORE_MARK.length), "base64").toString("utf8"));
-            // keep anything the owner changed while the old copy was still loading
-            for (const [key, value] of Object.entries(saved)) {
-                if (JSON.stringify(settings[key]) === storeBaseline[key]) settings[key] = value;
-            }
-        }
-        storeId = group.id; storeReady = true; storeError = "";
-        syncConfigFromSettings();
-        saveSettings(settings);
-        console.log("[SETTINGS] Permanent settings ready");
-    } catch (err) {
-        storeError = err?.message || String(err);
-        console.log("[SETTINGS] Restore failed, retrying:", storeError);
-        storeTimer = setTimeout(() => restoreSettings(storeSock), 60000);
-        storeTimer.unref();
-    }
-}
-
-function pushSettings() {
-    storeQueue = storeQueue.then(async () => {
-        if (!storeReady || !storeDirty) return;
-        storeDirty = false;
-        try {
-            // only values that differ from the defaults, to stay inside the description limit
-            const changed = Object.fromEntries(Object.entries(settings)
-                .filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(DEFAULT_SETTINGS[k]))
-                .map(([k, v]) => [k, k === "updateNotified" ? v.slice(-3) : v]));
-            // prefix settings are always written
-            Object.assign(changed, { prefix: settings.prefix, noprefix: settings.noprefix });
-            const text = STORE_MARK + Buffer.from(JSON.stringify(changed)).toString("base64");
-            if (text.length > STORE_LIMIT) throw new Error("settings too large (use shorter captions/links)");
-            await storeSock.groupUpdateDescription(storeId, text);
-            storeError = "";
-        } catch (err) {
-            storeDirty = true; storeError = err?.message || String(err);
-            console.log("[SETTINGS] Permanent save failed:", storeError);
-        }
-    });
-    return storeQueue;
-}
-
 function saveSettings(nextSettings) {
-    storeDirty = true;
-    pushSettings();
     try {
         fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
@@ -345,8 +269,17 @@ function saveSettings(nextSettings) {
 }
 
 function storageStatus() {
-    if (!storeReady || storeError) return `⚠️ Permanent save pending (${storeError || "loading"}).`;
-    return "✅ Settings saved permanently.";
+    return "✅ Settings saved locally (a redeploy on Render resets them).";
+}
+
+// one-time cleanup: leave the old settings group made by an earlier version
+async function leaveOldSettingsGroup(sock) {
+    try {
+        const groups = Object.values(await sock.groupFetchAllParticipating());
+        for (const g of groups) {
+            if (g.subject === "RAHUL AI SETTINGS" && g.participants?.length === 1 && String(g.desc || "").startsWith("RAHULCFG:")) await sock.groupLeave(g.id);
+        }
+    } catch (err) { console.log("[CLEANUP]", err?.message || err); }
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
@@ -365,7 +298,6 @@ const OLD_IMAGE_IDS = ["9bbEXsGeGi", "JrOBWN6WS4", "temp-1797953937430-n9m5f7"];
 for (const key of ["menuImage", "aliveImage"]) {
     if (OLD_IMAGE_IDS.some((id) => String(settings[key] || "").includes(id))) settings[key] = DEFAULT_SETTINGS[key];
 }
-storeBaseline = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, JSON.stringify(v)]));
 function syncConfigFromSettings() {
     settings.prefix = normalizePrefix(settings.prefix);
     CONFIG.PREFIX = settings.prefix;
@@ -3091,13 +3023,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (/^false$/i.test(nextPrefix)) {
                         settings.noprefix = true;
                         saveSettings(settings);
-                        await pushSettings();
                         await reply(`${storageStatus()}\n✅ No-prefix mode is ON. Saved prefix \`${CONFIG.PREFIX}\` is unchanged. Use \`setprefix <symbol>\` to change it.`);
                         break;
                     }
                     if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol> | setprefix false\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
                     CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
-                    await pushSettings();
                     await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: setprefix false`);
                     break;
                 }
@@ -3459,7 +3389,7 @@ async function startBot() {
                 if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
                 startKeepAlive();
                 cardImages(sock, 10).catch(() => {});
-                await restoreSettings(sock);
+                await leaveOldSettingsGroup(sock);
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
                 await syncAlwaysOnlinePresence(sock);
                 const ownerJid = normalizeJid(sock.user?.id || "");
@@ -3517,12 +3447,9 @@ process.on("unhandledRejection", (err) => console.log("[UNHANDLED]", err?.messag
 function shutdown() {
     shuttingDown = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    const wait = new Promise((r) => setTimeout(r, 8000));
-    Promise.race([pushSettings(), wait]).finally(() => {
-        for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
-        try { activeSock?.ws?.close(); } catch {}
-        setTimeout(() => process.exit(0), 500);
-    });
+    for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
+    try { activeSock?.ws?.close(); } catch {}
+    setTimeout(() => process.exit(0), 500);
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
