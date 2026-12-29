@@ -259,7 +259,60 @@ function loadSettings() {
     return { ...DEFAULT_SETTINGS };
 }
 
+// ===================== PERMANENT SETTINGS (Upstash Redis) =====================
+// Render deletes local files on restart / redeploy, so an online copy is kept.
+const REDIS_URL = String(process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
+const REDIS_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+const SETTINGS_KEY = String(process.env.SETTINGS_KEY || "rahul-ai-settings").trim();
+let cloudReady = false; // stays false until the online copy is read, so defaults never overwrite it
+let cloudQueue = Promise.resolve();
+
+async function redisCommand(command) {
+    const res = await fetch(REDIS_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+        body: JSON.stringify(command),
+        signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Redis HTTP ${res.status}`);
+    return (await res.json()).result;
+}
+
+function pushSettings(json) {
+    if (!cloudReady) return;
+    cloudQueue = cloudQueue
+        .then(() => redisCommand(["SET", SETTINGS_KEY, json]))
+        .catch((err) => console.log("[SETTINGS] Online save failed:", err?.message || err));
+}
+
+async function restoreSettings() {
+    if (!REDIS_URL || !REDIS_TOKEN) {
+        console.log("[SETTINGS] Upstash not set: settings can be lost on restart/redeploy.");
+        return;
+    }
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const saved = await redisCommand(["GET", SETTINGS_KEY]);
+            if (saved) {
+                JSON.parse(saved);
+                fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
+                fs.writeFileSync(CONFIG.SETTINGS_FILE, saved);
+            }
+            cloudReady = true;
+            if (!saved && fs.existsSync(CONFIG.SETTINGS_FILE)) pushSettings(fs.readFileSync(CONFIG.SETTINGS_FILE, "utf8"));
+            console.log(saved ? "[SETTINGS] Restored." : "[SETTINGS] No online copy yet.");
+            return;
+        } catch (err) {
+            console.log("[SETTINGS] Restore failed:", err?.message || err);
+            // do not start with default settings; exit so that Render starts the bot again
+            if (attempt >= 5) process.exit(1);
+            await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+        }
+    }
+}
+
 function saveSettings(nextSettings) {
+    pushSettings(JSON.stringify(nextSettings));
     try {
         fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
@@ -269,7 +322,7 @@ function saveSettings(nextSettings) {
 }
 
 function storageStatus() {
-    return "✅ Settings saved locally.";
+    return cloudReady ? "✅ Settings saved permanently." : "⚠️ Saved locally only. Add Upstash in Render, or this is lost on restart.";
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
@@ -280,6 +333,7 @@ for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], 
 if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
 if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 
+await restoreSettings();
 let settings = loadSettings();
 settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
 settings.prefix = normalizePrefix(settings.prefix);
@@ -2381,27 +2435,13 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Simple text menu 1", simple2: "Numbered command list with image", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Simple text menu 1", simple2: "Numbered command list", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
-const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
-const SIMPLE2_MENU_IMAGE = "https://sam-cdn.zone.id/files/iOxBw7ProQ.jpg";
-
+const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "simple2");
 async function sendSimple2Menu(sock, jid) {
-    const listParts = buildListCmd().split("\n\n");
-    const commandList = listParts.slice(1).join("\n\n");
-    await sock.sendMessage(jid, { text: "🤖 *RAHUL AI*" });
-    try {
-        const response = await fetch(SIMPLE2_MENU_IMAGE, { headers: { "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
-        if (!response.ok) throw new Error(`Image HTTP ${response.status}`);
-        const original = Buffer.from(await response.arrayBuffer());
-        const smallImage = await ffmpegConvert(original, "jpg", ["-vf", "scale=320:-2", "-frames:v", "1", "-q:v", "5"]);
-        if (!smallImage) throw new Error("Image resize failed");
-        await sock.sendMessage(jid, { image: smallImage });
-    } catch (err) {
-        console.log("[MENUTHEME] Small image unavailable; skipped:", err?.message || err);
-    }
-    if (commandList) return sock.sendMessage(jid, { text: commandList });
+    const commandList = buildListCmd().split("\n\n").slice(1).join("\n\n");
+    return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
 
 async function sendThemedMenu(sock, jid, userName) {
