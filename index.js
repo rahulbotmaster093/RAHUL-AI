@@ -32,11 +32,11 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.2.1";
+const BOT_RELEASE = "V1.3.0";
 const CHANGELOG = [
-    "New OmegaTech download API for play, song, video, Instagram and Facebook",
-    "Old slow download APIs removed",
-    "Short single-message restart and update notifications",
+    "New Sayan API for play, song, music and video",
+    "Old download APIs removed",
+    "AutoDL now downloads YouTube links too",
     "All existing commands retained",
 ];
 
@@ -122,8 +122,7 @@ const CONFIG = {
     GITHUB_REPO_LABEL: "rahulbotmaster093/RAHUL'AI",
     GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || "").trim(),
     GEMINI_MODEL: String(process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
-    YTS2_API_URL: "https://api-abztech.apps.mistral.run/search/yts2?search=",
-    OMEGA_API_URL: "https://api.omegatech.app/api/download",
+    SAYAN_API_URL: "https://api.sayan-nexuswork.workers.dev",
     PORT: Number(process.env.PORT || 8000),
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
@@ -1680,11 +1679,15 @@ const COMMAND_REACTS = {
 const commandReact = (cmd) => COMMAND_REACTS[cmd] || "⚡";
 
 // ===================== AUTO DOWNLOAD =====================
-const AUTODL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|x\.com)$/i;
+const AUTODL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|x\.com|youtube\.com|youtu\.be)$/i;
 function findSocialLink(text = "") {
     for (const raw of text.match(/https?:\/\/[^\s]+/gi) || []) {
         const url = raw.replace(/[)>\].,]+$/, "");
-        try { if (AUTODL_HOSTS.test(new URL(url).hostname)) return url; } catch {}
+        try {
+            const { hostname } = new URL(url);
+            // YouTube: only video / shorts / live links, not channels or playlists
+            if (AUTODL_HOSTS.test(hostname) && (!isYouTube(url) || youtubeId(url))) return url;
+        } catch {}
     }
     return null;
 }
@@ -1695,158 +1698,70 @@ function extractFirstUrl(text = "") {
     return m ? m[0].replace(/[)>\].,]+$/, "") : null;
 }
 
-// ===================== OMEGATECH DOWNLOAD API =====================
-// links expire quickly, so a reply is reused for 2 minutes only
-const omegaCache = new Map();
-function omegaResolve(url) {
-    const hit = omegaCache.get(url);
-    if (hit && Date.now() - hit.at < 2 * 60 * 1000) return hit.job;
-    const job = omegaRequest(url).then((r) => { if (!r) omegaCache.delete(url); return r; });
-    omegaCache.set(url, { job, at: Date.now() });
-    if (omegaCache.size > 50) omegaCache.delete(omegaCache.keys().next().value);
-    return job;
-}
+// ===================== SAYAN YOUTUBE API (play / music / video) =====================
+const isYouTube = (url) => /^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be)\//i.test(String(url));
+const youtubeId = (url) => String(url).match(/(?:youtu\.be\/|shorts\/|live\/|embed\/|[?&]v=)([\w-]{11})/)?.[1] || "";
 
 // Shorts / youtu.be links sathi normal watch link banvto
 function youtubeWatchUrl(url) {
-    const id = url.match(/(?:youtu\.be\/|shorts\/|live\/|[?&]v=)([\w-]{11})/)?.[1];
-    return id && /youtube\.com|youtu\.be/i.test(url) ? `https://www.youtube.com/watch?v=${id}` : url;
+    const id = youtubeId(url);
+    return id && isYouTube(url) ? `https://www.youtube.com/watch?v=${id}` : url;
 }
 
-// YouTube backup: OmegaTech che 3 vegle endpoints, ek fail zala tar pudhcha
-async function omegaYouTube(url) {
-    const q = encodeURIComponent(youtubeWatchUrl(url));
-    const errors = [];
-    for (const route of [`yt-dl?action=download&url=${q}&quality=360p&format=mp4`, `YouTube?action=download&url=${q}`, `all?action=resolve&url=${q}&engine=freeapi`, `all?action=resolve&url=${q}&engine=ytdownloader`, `Yt-mate?action=download&url=${q}`]) {
-        const name = route.split("?")[0] + (route.match(/engine=(\w+)/)?.[1] ? `-${route.match(/engine=(\w+)/)[1]}` : "");
-        try {
-            const res = await fetch(`${CONFIG.OMEGA_API_URL}/${route}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
-            // API kay chukle te sangte, mhanun thoda message pan dakhva
-            if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).replace(/\s+/g, " ").slice(0, 100)}`);
-            const links = collectSayanLinks(await res.json()).video;
-            if (!links.length) throw new Error("no link");
-            for (const link of links.slice(0, 3)) {
-                const buf = await omegaDownload(link);
-                // fakt sound asleli video ghya
-                if (buf && hasVideoTrack(buf) && (buf[0] === 0x1a || buf.includes("soun"))) return { buffer: buf, isAudio: false };
-            }
-            throw new Error("file download failed");
-        } catch (err) {
-            errors.push(`${name}: ${err?.message || err}`);
-            console.log("[OMEGA-YT]", name, err?.message || err);
-        }
-    }
-    lastSayanError = errors.join(" | ");
-    return null;
-}
-
-async function omegaRequest(url) {
-    const q = encodeURIComponent(youtubeWatchUrl(url));
-    const endpoints = [
-        `${CONFIG.OMEGA_API_URL}/all?action=resolve&url=${q}&engine=auto`,
-        `${CONFIG.OMEGA_API_URL}/All-downloader-v2?action=resolve&url=${q}`,
-    ];
-    for (const endpoint of endpoints) {
-        try {
-            const res = await fetch(endpoint, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const json = await res.json();
-            const data = json?.success ? json.data : null;
-            if (!data) throw new Error("no data");
-            const list = (type) => (data[type]?.length ? data[type] : (data.medias || []).filter((m) => m?.type === type));
-            // best quality up to 720p first, bigger files last
-            const rank = (m) => { const h = parseInt(m?.quality || m?.label, 10) || 480; return h <= 720 ? h : -h; };
-            const links = (items) => [...new Set(items.map((m) => m?.url).filter((u) => /^https?:/i.test(u || "")))];
-            const video = links([...list("video"), ...(data.qualities || [])].sort((a, b) => rank(b) - rank(a)).concat({ url: data.videoUrl }));
-            const audio = links([...list("audio"), { url: data.audioUrl }]);
-            if (video.length || audio.length) return { video, audio, title: data.title || "" };
-            throw new Error("no media links");
-        } catch (err) { console.log("[OMEGA]", err?.message || err); }
-    }
-    return null;
-}
-
-async function omegaDownload(link) {
+// route: "play" | "music" | "video"; a reply is reused for 2 minutes
+const sayanCache = new Map();
+async function sayanInfo(route, query) {
+    const key = `${route}:${query}`;
+    const hit = sayanCache.get(key);
+    if (hit && Date.now() - hit.at < 2 * 60 * 1000) return hit.data;
     try {
-        const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(60000) });
-        if (!res.ok) return null;
-        if (Number(res.headers.get("content-length") || 0) > 90 * 1024 * 1024) { await res.body?.cancel(); return null; }
-        const buf = Buffer.from(await res.arrayBuffer());
-        return isValidMediaBuffer(buf, 4096) ? buf : null;
-    } catch { return null; }
+        const res = await fetch(`${CONFIG.SAYAN_API_URL}/${route}?query=${encodeURIComponent(query)}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(45000) });
+        if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.status !== "success" || !data.url) throw new Error(String(data?.message || data?.error || "API gave no link"));
+        sayanCache.set(key, { data, at: Date.now() });
+        if (sayanCache.size > 50) sayanCache.delete(sayanCache.keys().next().value);
+        return data;
+    } catch (err) {
+        lastSayanError = `${route}: ${err?.message || err}`.slice(0, 300);
+        console.log("[SAYAN]", lastSayanError);
+        return null;
+    }
 }
 
-async function omegaVideo(url) {
-    const info = await omegaResolve(url);
-    if (!info) return null;
-    let silent = null;
-    for (const link of info.video.slice(0, 3)) {
-        const buf = await omegaDownload(link);
-        if (!buf || !hasVideoTrack(buf)) continue;
-        // WebM, or MP4 with a sound track
-        if (buf[0] === 0x1a || buf.includes("soun")) return { buffer: buf, isAudio: false };
-        silent = silent || buf;
-    }
-    if (!silent) return null;
-    // some qualities have no sound: join the separate audio file
-    const audio = info.audio[0] ? await omegaDownload(info.audio[0]) : null;
-    if (audio) {
-        const file = path.join(os.tmpdir(), `rahul-om-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`);
-        try {
-            fs.writeFileSync(file, audio);
-            const joined = await ffmpegConvert(silent, "mp4", ["-i", file, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest"]);
-            if (joined) return { buffer: joined, isAudio: false };
-        } finally { try { fs.unlinkSync(file); } catch {} }
-    }
-    return { buffer: silent, isAudio: false };
-}
-
-async function omegaAudio(url) {
-    const info = await omegaResolve(url);
-    for (const link of info?.audio.slice(0, 2) || []) {
-        const buf = await omegaDownload(link);
-        if (!buf || !isValidAudioBuffer(buf)) continue;
-        if (buf.subarray(4, 8).toString("ascii") === "ftyp") {
-            if (!hasVideoTrack(buf)) return { buffer: buf, mimetype: "audio/mp4", isAudio: true };
-        } else if (buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
-            return { buffer: buf, mimetype: "audio/mpeg", isAudio: true };
+// input = YouTube link or song name; kind = "audio" | "video"
+async function sayanYouTube(input, kind, routes = kind === "audio" ? ["play", "music"] : ["video"]) {
+    lastSayanError = "";
+    const id = isYouTube(input) ? youtubeId(input) : "";
+    const queries = [{ q: input, strict: Boolean(id) }];
+    if (id) {
+        queries[0].q = youtubeWatchUrl(input);
+        queries.push({ q: id, strict: true });
+        let title = songTitles.get(id);
+        if (!title) {
+            try {
+                const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(queries[0].q)}`, { signal: AbortSignal.timeout(8000) });
+                title = res.ok ? (await res.json()).title : "";
+            } catch {}
         }
-        const mp3 = await transcodeToCleanMp3(buf);
-        if (mp3) return { buffer: mp3, mimetype: "audio/mpeg", isAudio: true };
+        if (title) queries.push({ q: title, strict: false });
+    }
+    for (const route of routes) {
+        for (const { q, strict } of queries) {
+            const info = await sayanInfo(route, q);
+            // never send a different video for a link
+            if (!info || (strict && info.videoId !== id)) continue;
+            const media = await downloadSayanMedia(info.url, kind);
+            if (media) return { ...media, title: info.title, videoId: info.videoId };
+            sayanCache.delete(`${route}:${q}`);
+            lastSayanError = `${route}: file download failed`;
+        }
     }
     return null;
-}
-
-const videoCache = new Map();
-function ytdlpVideo(url) {
-    const key = videoKey(url);
-    const hit = videoCache.get(key);
-    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.job;
-    const job = downloadYtVideo(url).catch(() => null).then((r) => {
-        // fail zalele ani mothe video memory madhe thevu naka
-        if (!r || r.buffer.length > 25 * 1024 * 1024) videoCache.delete(key);
-        return r;
-    });
-    videoCache.set(key, { job, at: Date.now() });
-    if (videoCache.size > 3) videoCache.delete(videoCache.keys().next().value);
-    return job;
-}
-
-async function downloadYtVideo(url) {
-    const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
-    // format 18 = ready 360p MP4, merge lagat nahi
-    const args = ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url];
-    let ok = await runCmd("yt-dlp", args, 90000);
-    // YouTube ne block kela tar vegla player client try kara
-    if (!ok) ok = await runCmd("yt-dlp", ["--extractor-args", "youtube:player_client=android_vr,tv,web_safari", ...args], 90000);
-    let buf = null;
-    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
-    try { fs.unlinkSync(file); } catch {}
-    return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
 // ===================== INSTAGRAM MEDIA (SAYAN API) =====================
-// Social links Sayan endpoint vaprtat; OmegaTech ani yt-dlp backup aahet.
+// Social links Sayan /insta endpoint vaprtat; yt-dlp backup aahe.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
@@ -1911,7 +1826,7 @@ async function downloadSayanMedia(link, kind = "video") {
                 "User-Agent": "Mozilla/5.0 (compatible; RAHUL-AI/1.0)",
                 "Accept": "*/*",
             },
-            signal: AbortSignal.timeout(60000),
+            signal: AbortSignal.timeout(180000),
         });
         if (!res.ok) throw new Error(`media HTTP ${res.status}`);
         const size = Number(res.headers.get("content-length") || 0);
@@ -1968,7 +1883,7 @@ async function sayanMedia(url, mode = "auto") {
         return null;
     }
 
-    const endpoint = `https://api.sayan-nexuswork.workers.dev/insta?url=${encodeURIComponent(clean)}`;
+    const endpoint = `${CONFIG.SAYAN_API_URL}/insta?url=${encodeURIComponent(clean)}`;
     try {
         const response = await fetch(endpoint, {
             headers: { "Accept": "application/json, text/plain, */*", "User-Agent": "RAHUL-AI" },
@@ -2049,31 +1964,15 @@ async function sayanMedia(url, mode = "auto") {
 }
 
 async function fetchMediaFromUrl(url, mode = "auto") {
-    const youtube = /youtube\.com|youtu\.be/i.test(url);
+    // YouTube: fakt navin Sayan API
+    if (isYouTube(url)) return sayanYouTube(url, mode === "audio" ? "audio" : "video");
     lastSayanError = "";
 
-    // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
-    // Fail zali tar khalche june backup chaltat.
+    // Insta, FB, TikTok, X
     if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com/i.test(url)) {
         const media = await sayanMedia(url, mode);
         if (media) return media;
     }
-
-    // YouTube sathi OmegaTech pahile.
-    const useOmega = youtube;
-    if (useOmega && mode === "audio") {
-        const audio = await omegaAudio(url).catch(() => null);
-        if (audio) return audio;
-    }
-    const video = useOmega ? await omegaVideo(url).catch(() => null) : null;
-    if (video) {
-        if (mode !== "audio") return video;
-        const audio = await audioFromVideo(video.buffer);
-        if (audio) return { ...audio, isAudio: true };
-    }
-
-    // 2) backups without any API
-    if (youtube && mode !== "audio") return (await omegaYouTube(url)) || ytdlpVideo(youtubeWatchUrl(url));
 
     const tmpBase = path.join(os.tmpdir(), `rahul-yt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
     if (mode === "audio") {
@@ -2127,7 +2026,7 @@ async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false
             await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
-        if (youtube && !audio?.buffer) audio = await ytdlpM4a(youtubeWatchUrl(url)).catch(() => null);
+        if (youtube && sent && !audio?.buffer) audio = await sayanYouTube(url, "audio").catch(() => null);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
@@ -2141,20 +2040,6 @@ async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false
         if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ Download failed. Check server logs and make sure the link is public." }, { quoted: msg }).catch(() => {});
     }
 }
-function extractYts2Items(payload) {
-    if (!payload) return [];
-    const root = Array.isArray(payload)
-        ? payload
-        : payload.results || payload.videos || payload.items || payload.data?.results || payload.data?.videos || payload.data || payload.result || [];
-    if (Array.isArray(root)) return root;
-    if (typeof root === "object") {
-        for (const key of ["videos", "results", "items", "data"]) {
-            if (Array.isArray(root[key])) return root[key];
-        }
-    }
-    return [];
-}
-
 const searchCache = new Map();
 async function fetchYts2Results(query) {
     const key = String(query).trim().toLowerCase();
@@ -2162,13 +2047,8 @@ async function fetchYts2Results(query) {
     if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.items;
 
     let items = [];
-    try {
-        const res = await fetch(`${CONFIG.YTS2_API_URL}${encodeURIComponent(query)}`, { headers: { Accept: "application/json, */*" }, signal: AbortSignal.timeout(4000) });
-        if (res.ok) items = extractYts2Items(await res.json());
-    } catch (err) { console.log("[SEARCH] API:", err?.message || err); }
-
-    // API band asel tar yt-dlp ne search
-    if (!items.length) {
+    // yt-dlp search (list of 6)
+    {
         const out = await runCmd("yt-dlp", ["--flat-playlist", "--no-warnings", "-J", `ytsearch6:${query}`], 30000);
         try {
             items = (JSON.parse(out.toString()).entries || []).map((e) => ({
@@ -2181,28 +2061,16 @@ async function fetchYts2Results(query) {
             }));
         } catch {}
     }
+    if (!items.length) {
+        const info = await sayanInfo("play", query);
+        if (info) items = [{ videoId: info.videoId, url: `https://youtu.be/${info.videoId}`, title: info.title, duration: info.duration, views: info.views, thumbnail: info.thumbnail }];
+    }
 
     if (items.length) {
         searchCache.set(key, { items, at: Date.now() });
         if (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value);
     }
     return items;
-}
-
-async function downloadValidatedAudio(url, isVideoKind = false) {
-    if (!url) return null;
-    try {
-        const dl = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", Accept: "*/*" }, signal: AbortSignal.timeout(30000) });
-        if (!dl.ok) return null;
-        const ct = (dl.headers.get("content-type") || "").toLowerCase();
-        if (ct.includes("text/html") || ct.includes("application/json")) return null;
-        const buf = Buffer.from(await dl.arrayBuffer());
-        if (!isValidAudioBuffer(buf)) return null;
-        const cleanMp3 = await transcodeToCleanMp3(buf);
-        if (cleanMp3) return { buffer: cleanMp3, mimetype: "audio/mpeg" };
-        if (!isVideoKind && (ct.includes("audio") || buf.subarray(0, 3).toString("ascii") === "ID3")) return { buffer: buf, mimetype: "audio/mpeg" };
-    } catch {}
-    return null;
 }
 
 // keeps recent songs for 10 minutes, so a second request is instant
@@ -2218,37 +2086,7 @@ function tryFallbackAudioByWatchUrl(watchUrl) {
     return job;
 }
 
-async function ytdlpM4a(url) {
-    const file = path.join(os.tmpdir(), `rahul-fast-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.m4a`);
-    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "-f", "ba[ext=m4a]", "-o", file, url], 60000);
-    let buf = null;
-    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
-    try { fs.unlinkSync(file); } catch {}
-    return isValidAudioBuffer(buf) ? { buffer: buf, mimetype: "audio/mp4" } : null;
-}
-
-// starts the next source when the current one fails or is slow; first good result wins
-function firstGood(sources, waitMs) {
-    return new Promise((resolve) => {
-        let next = 0, running = 0, done = false, timer;
-        const start = () => {
-            clearTimeout(timer);
-            if (done || next >= sources.length) return;
-            running += 1;
-            sources[next++]().catch(() => null).then((result) => {
-                running -= 1;
-                if (done) return;
-                if (result) { done = true; clearTimeout(timer); return resolve(result); }
-                if (next < sources.length) start();
-                else if (!running) resolve(null);
-            });
-            if (next < sources.length) timer = setTimeout(start, waitMs);
-        };
-        start();
-    });
-}
-
-// YouTube often blocks cloud servers, so the same song name is also searched on SoundCloud
+// song titles by video id, used when a link has to be searched by name
 const songTitles = new Map();
 const videoKey = (url) => url.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1] || url;
 function rememberTitle(url, title) {
@@ -2256,26 +2094,6 @@ function rememberTitle(url, title) {
     songTitles.set(videoKey(url), title);
     if (songTitles.size > 200) songTitles.delete(songTitles.keys().next().value);
 }
-async function soundcloudAudio(watchUrl) {
-    let title = songTitles.get(videoKey(watchUrl));
-    if (!title) {
-        const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`, { signal: AbortSignal.timeout(8000) });
-        title = res.ok ? (await res.json()).title : "";
-    }
-    const search = String(title || "").split("|").slice(0, 2).join(" ").replace(/\(.*?\)|\[.*?\]|full song|official|video|lyrical/gi, " ").replace(/\s+/g, " ").trim();
-    if (!search) return null;
-    const base = `rahul-sc-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-    // longer than 60s, so 30 second previews are skipped
-    await runCmd("yt-dlp", ["--no-warnings", "--match-filter", "duration>60 & duration<900", "--max-downloads", "1", "-f", "ba[ext=mp3]/ba[ext=m4a]/ba", "-o", path.join(os.tmpdir(), `${base}.%(ext)s`), `scsearch5:${search}`], 60000);
-    const name = fs.readdirSync(os.tmpdir()).find((f) => f.startsWith(base) && !/\.(part|ytdl)$/.test(f));
-    if (!name) return null;
-    const file = path.join(os.tmpdir(), name);
-    const raw = fs.readFileSync(file);
-    try { fs.unlinkSync(file); } catch {}
-    const mp3 = await transcodeToCleanMp3(raw);
-    return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
-}
-
 async function audioFromVideo(buffer) {
     const m4a = await ffmpegConvert(buffer, "m4a", ["-vn", "-c:a", "copy", "-movflags", "+faststart"]);
     if (m4a && isValidAudioBuffer(m4a)) return { buffer: m4a, mimetype: "audio/mp4" };
@@ -2283,32 +2101,11 @@ async function audioFromVideo(buffer) {
     return mp3 ? { buffer: mp3, mimetype: "audio/mpeg" } : null;
 }
 
-function fastAudio(watchUrl) {
-    const youtube = /youtube\.com|youtu\.be/i.test(watchUrl);
-    const sources = [() => omegaAudio(watchUrl), () => ytdlpM4a(watchUrl)];
-    if (youtube) sources.push(async () => {
-        const video = await omegaVideo(watchUrl);
-        return video?.buffer ? audioFromVideo(video.buffer) : null;
-    });
-    if (youtube) sources.push(() => soundcloudAudio(watchUrl));
-    sources.push(() => slowAudio(watchUrl));
-    // always answer within 100 seconds, even if every server hangs
-    const timed = sources.map((source, i) => async () => {
-        const t0 = Date.now();
-        const result = await source().catch(() => null);
-        console.log(`[AUDIO] source ${i + 1} ${result ? "OK" : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-        return result;
-    });
-    return Promise.race([firstGood(timed, 20000), new Promise((r) => setTimeout(r, 180000, null).unref())]);
-}
-
-async function slowAudio(watchUrl) {
-    const media = await fetchMediaFromUrl(watchUrl, "audio");
-    if (media?.buffer) {
-        const clean = await transcodeToCleanMp3(media.buffer);
-        if (clean) return { buffer: clean, mimetype: "audio/mpeg" };
-    }
-    return null;
+async function fastAudio(watchUrl) {
+    const job = isYouTube(watchUrl) ? sayanYouTube(watchUrl, "audio") : fetchMediaFromUrl(watchUrl, "audio");
+    // always answer within 3 minutes, even if the server hangs
+    const media = await Promise.race([job, new Promise((r) => setTimeout(r, 180000, null).unref())]);
+    return media?.buffer ? { buffer: media.buffer, mimetype: media.mimetype || "audio/mpeg" } : null;
 }
 
 async function handleYts2Search(sock, remoteJid, msg, query) {
@@ -2338,30 +2135,25 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
     let title = "YouTube Video";
     let thumbUrl = null;
 
-    if (!/^(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i.test(query)) {
-        try {
-            const items = await fetchYts2Results(query);
-            if (!items.length) return reply("No results found on YouTube.");
-            const video = items[0];
-            finalUrl = video.url || video.link || (video.videoId ? `https://youtu.be/${video.videoId}` : query);
-            title = video.title || video.name || "YouTube Video";
+    const link = extractFirstUrl(query);
+    if (link && isYouTube(link)) {
+        finalUrl = link;
+        const videoId = youtubeId(link);
+        const info = videoId ? await sayanInfo("play", youtubeWatchUrl(link)) : null;
+        if (info && info.videoId === videoId) {
+            title = info.title || title;
+            thumbUrl = info.thumbnail || null;
             rememberTitle(finalUrl, title);
-            thumbUrl = video.thumbnails?.find((t) => t.width === 320)?.url || video.thumbnails?.[0]?.url || video.thumbnail || null;
-        } catch (err) {
-            return reply(`❌ Play search error: ${err?.message || "error"}`);
+        } else if (videoId) {
+            thumbUrl = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
         }
     } else {
-        const videoId = query.match(/(?:youtube\.com\/(?:watch\?.*v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)?.[1];
-        if (videoId) {
-            try {
-                const items = await Promise.race([fetchYts2Results(videoId), new Promise((r) => setTimeout(r, 2500, []))]);
-                const video = items.find((item) => item.videoId === videoId) || items[0];
-                if (video) {
-                    title = video.title || video.name || title;
-                    thumbUrl = video.thumbnails?.find((t) => t.width === 320)?.url || video.thumbnails?.[0]?.url || video.thumbnail || null;
-                }
-            } catch {}
-        }
+        const info = await sayanInfo("play", query);
+        if (!info?.videoId) return reply(`❌ Play search failed.${lastSayanError ? `\n${lastSayanError}` : ""}`);
+        finalUrl = `https://youtu.be/${info.videoId}`;
+        title = info.title || title;
+        thumbUrl = info.thumbnail || null;
+        rememberTitle(finalUrl, title);
     }
 
     sock.sendMessage(remoteJid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
@@ -2433,46 +2225,20 @@ async function handlePlayCommand(sock, remoteJid, msg, query) {
 
 async function handleNexusMedia(sock, remoteJid, msg, kind, query) {
     const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
-
+    const mode = kind === "video" ? "video" : "audio";
     const direct = extractFirstUrl(query);
-    let first;
-    if (direct) {
-        first = { url: direct, title: query };
-    } else {
-        let items = [];
-        try { items = await fetchYts2Results(query); } catch (err) { return reply(`❌ ${kind.toUpperCase()} search error: ${err?.message || "error"}`); }
-        first = items[0];
-    }
-    if (!first) return reply(`❌ No results for: *${query}*`);
-    const label = first.title || first.name || query;
-    const watchUrl = first.url || first.link || (first.videoId ? `https://youtu.be/${first.videoId}` : "");
-    if (!watchUrl) return reply("❌ Search result has no media link.");
+    const routes = kind === "video" ? ["video"] : kind === "music" ? ["music", "play"] : ["play", "music"];
+    const media = direct && !isYouTube(direct)
+        ? await fetchMediaFromUrl(direct, mode)
+        : await sayanYouTube(direct || query, mode, routes);
 
-    rememberTitle(watchUrl, label);
-    if (kind === "video") {
-        const videoMedia = await fetchMediaFromUrl(watchUrl, "video");
-        if (videoMedia?.buffer && isValidMediaBuffer(videoMedia.buffer)) {
-            await sendVideoSafe(sock, remoteJid, videoMedia.buffer, {}, { quoted: msg });
-            return;
-        }
-    } else {
-        const audio = await tryFallbackAudioByWatchUrl(watchUrl);
-        if (audio?.buffer) {
-            await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype, ptt: false }, { quoted: msg });
-            return;
-        }
+    if (media?.buffer && isValidMediaBuffer(media.buffer)) {
+        if (media.videoId) rememberTitle(`https://youtu.be/${media.videoId}`, media.title);
+        if (mode === "video") await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
+        else await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
+        return;
     }
-
-    const thumb = first.thumbnail || first.thumb || first.image || "";
-    const meta = [
-        kind === "video" ? `🎬 *${label}*` : `🎧 *${label}*`,
-        `⚠️ No direct playable audio stream found (server/API fallback).`,
-        first.timestamp || first.duration ? `⏱ ${first.timestamp || first.duration}` : "",
-        watchUrl ? `🔗 ${watchUrl}` : "",
-        `⚡ ${CONFIG.BOT_NAME}`,
-    ].filter(Boolean).join("\n");
-    if (thumb) { try { await sock.sendMessage(remoteJid, { image: { url: thumb }, caption: meta }, { quoted: msg }); return; } catch {} }
-    await reply(meta);
+    await reply(`❌ ${kind.toUpperCase()} download failed.${lastSayanError ? `\n${lastSayanError}` : ""}`);
 }
 
 // ===================== EXTRA TOOLS =====================
@@ -3308,7 +3074,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "yts2": { if (!query) return reply(`Usage: yts2 <query>`); await reply(`🔎 Searching *${query}*...`); await handleYts2Search(sock, remoteJid, msg, query); break; }
                 case "play":
                 case "ytplay": { if (!query) return reply(`Usage: ${dp()}play <youtube link or search query>`); await handlePlayCommand(sock, remoteJid, msg, query); break; }
-                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); reply(`🎶 Searching *${query}*...`).catch(() => {}); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
+                case "song": { if (!query) return reply(`Usage: ${cmd} <song name>`); reply(`🎶 Searching *${query}*...`).catch(() => {}); await handleNexusMedia(sock, remoteJid, msg, "song", query); break; }
                 case "music": { if (!query) return reply(`Usage: music <song name>`); reply(`🎼 Fetching music for *${query}*...`).catch(() => {}); await handleNexusMedia(sock, remoteJid, msg, "music", query); break; }
                 case "video": { if (!query) return reply(`Usage: video <query>`); await reply(`🎬 Fetching video for *${query}*...`); await handleNexusMedia(sock, remoteJid, msg, "video", query); break; }
                 case "ytmp3": {
@@ -3316,7 +3082,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!url) return reply(`Usage: ytmp3 <youtube_url>`);
                     reply(`🎙️ Downloading MP3...`).catch(() => {});
                     const audio = await tryFallbackAudioByWatchUrl(url);
-                    if (!audio?.buffer) return reply("❌ MP3 download failed.");
+                    if (!audio?.buffer) return reply(`❌ MP3 download failed.${lastSayanError ? `\n${lastSayanError}` : ""}`);
                     await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype, ptt: false }, { quoted: msg });
                     break;
                 }
@@ -3326,7 +3092,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!url) return reply(`Usage: ${cmd} <url>`);
                     await reply(`📥 Downloading ${cmd.toUpperCase()}...`);
                     const media = await fetchMediaFromUrl(url, "video");
-                    if (!media?.buffer) return reply("❌ MP4 download failed. Try another public link.");
+                    if (!media?.buffer) return reply(`❌ MP4 download failed. Try another public link.${lastSayanError ? `\n${lastSayanError}` : ""}`);
                     await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
                     break;
                 }
