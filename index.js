@@ -1680,7 +1680,7 @@ const COMMAND_REACTS = {
 const commandReact = (cmd) => COMMAND_REACTS[cmd] || "⚡";
 
 // ===================== AUTO DOWNLOAD =====================
-const AUTODL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|youtube\.com|youtu\.be|tiktok\.com|twitter\.com|x\.com)$/i;
+const AUTODL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|x\.com)$/i;
 function findSocialLink(text = "") {
     for (const raw of text.match(/https?:\/\/[^\s]+/gi) || []) {
         const url = raw.replace(/[)>\].,]+$/, "");
