@@ -5,7 +5,18 @@ import zlib from "zlib";
 import http from "http";
 import crypto from "crypto";
 import { spawn } from "child_process";
+import { createRequire } from "module";
 import pino from "pino";
+
+// Use ffmpeg-static on hosts without a system ffmpeg binary.
+const require = createRequire(import.meta.url);
+let FFMPEG_BIN = String(process.env.FFMPEG_PATH || "ffmpeg").trim();
+try {
+    const bundledFfmpeg = require("ffmpeg-static");
+    if (bundledFfmpeg) FFMPEG_BIN = bundledFfmpeg;
+} catch {
+    // The system ffmpeg binary remains a supported fallback.
+}
 import {
     makeWASocket,
     useMultiFileAuthState,
@@ -98,6 +109,7 @@ const updater = (() => {
 })();
 
 // ===================== CONFIG (RAHUL AI) =====================
+console.log(`[FFMPEG] binary: ${FFMPEG_BIN}`);
 const CONFIG = {
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
@@ -717,7 +729,7 @@ function spawnCmd(bin, args, timeoutMs = 45000) {
             if (!done) { done = true; try { proc.kill("SIGKILL"); } catch {} resolve(null); }
         }, timeoutMs);
         proc.stdout.on("data", (d) => out.push(d));
-        proc.stderr.on("data", (d) => { if (/^ERROR/m.test(String(d))) console.log("[CMD]", String(d).trim().slice(0, 300)); });
+        proc.stderr.on("data", (d) => { const line = String(d).trim(); if (line && (/^ERROR/m.test(line) || /instagram|login|cookie|extractor|http error|403|429/i.test(line))) console.log("[CMD]", line.slice(-900)); });
         proc.on("error", (err) => { console.log(`[CMD] ${bin} did not start:`, err?.message || err); if (!done) { done = true; clearTimeout(timer); resolve(null); } });
         proc.on("close", (code) => {
             if (done) return;
@@ -733,7 +745,7 @@ function convertVideoToMp3(inputBuffer) {
         const tmpIn = path.join(os.tmpdir(), `rahul-in-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`);
         const tmpOut = path.join(os.tmpdir(), `rahul-out-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
         fs.writeFileSync(tmpIn, inputBuffer);
-        const proc = spawn("ffmpeg", ["-y", "-i", tmpIn, "-vn", "-acodec", "libmp3lame", "-ab", "128k", tmpOut]);
+        const proc = spawn(FFMPEG_BIN, ["-y", "-i", tmpIn, "-vn", "-acodec", "libmp3lame", "-ab", "128k", tmpOut]);
         proc.on("error", () => { try { fs.unlinkSync(tmpIn); } catch {} resolve(null); });
         proc.on("close", (code) => {
             try { fs.unlinkSync(tmpIn); } catch {}
@@ -761,7 +773,7 @@ function toWhatsAppMp4(input) {
         const run = (args, done) => {
             let log = "";
             let proc;
-            try { proc = spawn("ffmpeg", args); } catch (err) { return done(1, log, err); }
+            try { proc = spawn(FFMPEG_BIN, args); } catch (err) { return done(1, log, err); }
             const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 8 * 60 * 1000);
             let failed = null;
             proc.stderr.on("data", (d) => { if (log.length < 20000) log += d; });
@@ -846,7 +858,7 @@ function transcodeToCleanMp3(inputBuffer) {
         const tmpIn = path.join(os.tmpdir(), `rahul-aud-in-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`);
         const tmpOut = path.join(os.tmpdir(), `rahul-aud-out-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
         fs.writeFileSync(tmpIn, inputBuffer);
-        const proc = spawn("ffmpeg", ["-y", "-i", tmpIn, "-vn", "-ar", "44100", "-ac", "2", "-acodec", "libmp3lame", "-b:a", "128k", tmpOut]);
+        const proc = spawn(FFMPEG_BIN, ["-y", "-i", tmpIn, "-vn", "-ar", "44100", "-ac", "2", "-acodec", "libmp3lame", "-b:a", "128k", tmpOut]);
         proc.on("error", () => { try { fs.unlinkSync(tmpIn); } catch {} resolve(null); });
         proc.on("close", (code) => {
             try { fs.unlinkSync(tmpIn); } catch {}
@@ -1818,11 +1830,11 @@ async function instagramMedia(url) {
         const attempts = [
             ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
              "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
-             "--force-ipv4", "--max-filesize", "90M", "-f", "best[ext=mp4]/best",
+             "--force-ipv4", "--geo-bypass", "--max-filesize", "90M", "-f", "best[ext=mp4]/best",
              "-o", output, "--", clean],
             ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
              "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
-             "--force-ipv4", "--max-filesize", "90M", "-f", "bestvideo*+bestaudio/best",
+             "--force-ipv4", "--geo-bypass", "--max-filesize", "90M", "-f", "bestvideo*+bestaudio/best",
              "--merge-output-format", "mp4", "-o", output, "--", clean],
         ];
         for (let i = 0; i < attempts.length; i++) {
@@ -1871,6 +1883,14 @@ async function instagramMedia(url) {
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
     const instagram = /instagram\.com/i.test(url);
+    if (instagram) {
+        try {
+            const parsed = new URL(String(url).trim());
+            const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
+            if (!match) return null;
+            url = `https://www.instagram.com/${match[1]}/${match[2]}/`;
+        } catch { return null; }
+    }
 
     // Instagram: try the configured resolver first, then the local yt-dlp/embed fallback.
     // A public post can still fail when Instagram rate-limits or requires a logged-in session.
@@ -1954,13 +1974,20 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
         let sent = false;
         let audio = null;
         if (media?.buffer && !media.isAudio) {
-            sent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
+            const videoSent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
+            sent = Boolean(videoSent);
+            // Extract audio from the downloaded video, not from the original Instagram page.
+            if (videoSent && (instagram || youtube)) {
+                audio = await audioFromVideo(media.buffer).catch((err) => {
+                    console.log("[AUTODL][AUDIO-EXTRACT]", err?.message || err);
+                    return null;
+                });
+            }
         } else if (media?.buffer && media.isAudio) {
             await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
-        if (youtube) audio = await tryFallbackAudioByWatchUrl(url);
-        if (!audio?.buffer && media?.buffer && !media.isAudio && (instagram || youtube)) audio = await audioFromVideo(media.buffer);
+        if (youtube && !audio?.buffer) audio = await tryFallbackAudioByWatchUrl(url);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
@@ -2317,7 +2344,7 @@ function ffmpegConvert(input, outExt, args) {
         const out = `${base}.${outExt}`;
         const clean = () => { for (const f of [base, out]) { try { fs.unlinkSync(f); } catch {} } };
         try { fs.writeFileSync(base, input); } catch { return resolve(null); }
-        const proc = spawn("ffmpeg", ["-y", "-i", base, ...args, out], { stdio: "ignore" });
+        const proc = spawn(FFMPEG_BIN, ["-y", "-i", base, ...args, out], { stdio: "ignore" });
         proc.on("error", () => { clean(); resolve(null); });
         proc.on("close", (code) => {
             let buf = null;
