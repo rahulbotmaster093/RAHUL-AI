@@ -2381,17 +2381,30 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple2: "Numbered command list", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Simple text menu 1", simple2: "Numbered command list with image", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
+const SIMPLE2_MENU_IMAGE = "https://sam-cdn.zone.id/files/iOxBw7ProQ.jpg";
+
+async function sendSimple2Menu(sock, jid) {
+    const listParts = buildListCmd().split("\n\n");
+    const commandList = listParts.slice(1).join("\n\n");
+    await sock.sendMessage(jid, { text: "🤖 *RAHUL AI*" });
+    try {
+        await sock.sendMessage(jid, { image: { url: SIMPLE2_MENU_IMAGE } });
+    } catch (err) {
+        console.log("[MENUTHEME] Simple2 image send failed:", err?.message || err);
+    }
+    if (commandList) return sock.sendMessage(jid, { text: commandList });
+}
 
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
-        if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "simple" || theme === "simple1") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
-        if (theme === "simple2") return await sock.sendMessage(jid, { text: buildListCmd() });
+        if (theme === "simple2") return await sendSimple2Menu(sock, jid);
         if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
         if (theme === "list") return await sendMenu2List(sock, jid, userName);
@@ -3055,7 +3068,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "menu": { await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
                 case "menutheme": {
-                    const theme = (args[0] || "").toLowerCase().replace(/menu$/, "");
+                    const requestedTheme = (args[0] || "").toLowerCase();
+                    const theme = requestedTheme === "simple" && ["1", "2"].includes(args[1])
+                        ? `simple${args[1]}`
+                        : requestedTheme.replace(/menu$/, "");
                     if (!MENU_THEMES[theme]) return reply(`🎨 Current: *${currentMenuTheme()}*\n\n${Object.entries(MENU_THEMES).map(([k, v]) => `${dp()}menutheme ${k} - ${v}`).join("\n")}`);
                     settings.menuTheme = theme; settings.menutable = theme === "table"; saveSettings(settings);
                     await reply(`✅ Menu theme: *${MENU_THEMES[theme]}*. Send ${dp()}menu`);
