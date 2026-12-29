@@ -1789,8 +1789,8 @@ async function downloadYtVideo(url) {
     return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
-// ===================== INSTAGRAM AUTODL (SAYAN API ONLY) =====================
-// Social links Sayan endpoint vaprtat; OmegaTech ani yt-dlp backup aahet.
+// ===================== INSTAGRAM AUTODL (SAYAN + OMEGATECH + YT-DLP) =====================
+// Try Sayan first; fetchMediaFromUrl falls back to OmegaTech and yt-dlp.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
@@ -1992,147 +1992,50 @@ async function sayanMedia(url, mode = "auto") {
     }
 }
 
-// Instagram AutoDL provider. This bypasses the failing Sayan/OmegaTech APIs.
-let lastAutoDlError = "";
-async function instagramAutoDlMedia(url, mode = "auto", base = "https://api.ryzendesu.vip/api/downloader/igdl") {
-    lastAutoDlError = "";
-    let clean = String(url || "").trim();
-    try {
-        const parsed = new URL(clean);
-        if (!/(^|\.)instagram\.com$/i.test(parsed.hostname)) throw new Error("not an Instagram URL");
-        const match = parsed.pathname.match(/^\/(?:[\w.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
-        if (match) clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
-    } catch (err) {
-        lastAutoDlError = String(err?.message || err);
-        return null;
-    }
-
-    try {
-        const endpoint = `${base}?url=${encodeURIComponent(clean)}`;
-        const response = await fetch(endpoint, {
-            headers: { Accept: "application/json, text/plain, video/*, image/*", "User-Agent": "RAHUL-AI" },
-            signal: AbortSignal.timeout(15000),
-        });
-        if (!response.ok) throw new Error(`Ryzendesu downloader HTTP ${response.status}`);
-        const contentType = (response.headers.get("content-type") || "").toLowerCase();
-        if (contentType.startsWith("video/")) {
-            const buffer = Buffer.from(await response.arrayBuffer());
-            if (buffer.length > 4096 && buffer.length <= 90 * 1024 * 1024) return { buffer, isAudio: false };
-            throw new Error("Ryzendesu downloader returned an invalid video file");
-        }
-        if (contentType.startsWith("audio/")) {
-            const buffer = Buffer.from(await response.arrayBuffer());
-            if (isValidAudioBuffer(buffer, 4096)) return { buffer, isAudio: true, mimetype: contentType.split(";")[0] };
-            throw new Error("Ryzendesu downloader returned an invalid audio file");
-        }
-        if (contentType.startsWith("image/")) {
-            const buffer = Buffer.from(await response.arrayBuffer());
-            if (buffer.length > 4096 && buffer.length <= 16 * 1024 * 1024) return { buffer, images: [buffer], isImage: true };
-            throw new Error("Ryzendesu downloader returned an invalid image file");
-        }
-
-        const body = await response.text();
-        let payload;
-        try { payload = JSON.parse(body); } catch { payload = body; }
-        if (payload && typeof payload === "object" && (payload.success === false || payload.status === false || payload.error)) {
-            throw new Error(String(payload.message || payload.error || "Ryzendesu downloader reported failure"));
-        }
-
-        const downloadCandidate = async (link) => {
-            try {
-                const mediaResponse = await fetch(link, {
-                    headers: {
-                        Accept: "video/*, audio/*, image/*, */*;q=0.8",
-                        Referer: "https://www.instagram.com/",
-                        "User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36",
-                    },
-                    signal: AbortSignal.timeout(30000),
-                });
-                if (!mediaResponse.ok) throw new Error(`media HTTP ${mediaResponse.status}`);
-                const mediaType = (mediaResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
-                const size = Number(mediaResponse.headers.get("content-length") || 0);
-                if (size > 90 * 1024 * 1024) { await mediaResponse.body?.cancel(); return null; }
-                const buffer = Buffer.from(await mediaResponse.arrayBuffer());
-                if (buffer.length < 4096 || buffer.length > 90 * 1024 * 1024) return null;
-                if (mediaType.startsWith("image/") || [0xff, 0x89, 0x47].includes(buffer[0])) {
-                    return buffer.length <= 16 * 1024 * 1024 ? { buffer, images: [buffer], isImage: true } : null;
-                }
-                if (mediaType.startsWith("audio/") || isValidAudioBuffer(buffer)) {
-                    return isValidAudioBuffer(buffer) ? { buffer, isAudio: true, mimetype: mediaType || "audio/mpeg" } : null;
-                }
-                if (mediaType.startsWith("video/") || hasVideoTrack(buffer)) return { buffer, isAudio: false };
-                return null;
-            } catch (err) {
-                console.log("[AUTODL][RYZENDESU-MEDIA]", err?.message || err);
-                return null;
-            }
-        };
-
-        const links = { video: [], audio: [], image: [] };
-        const seen = new Set();
-        const walk = (value, context = "", depth = 0) => {
-            if (depth > 10 || value == null || /(thumbnail|thumb|poster|cover|avatar|profile)/i.test(context)) return;
-            if (typeof value === "string") {
-                const matches = value.replace(/\\\//g, "/").match(/https?:\/\/[^\s"'<>]+/gi) || [];
-                for (let link of matches) {
-                    link = link.replace(/[),.;\]}]+$/, "");
-                    if (seen.has(link)) continue;
-                    seen.add(link);
-                    const hint = `${context} ${link}`.toLowerCase();
-                    if (/\.(mp3|m4a|aac|ogg|wav)(?:[?#]|$)|audio|music|sound/.test(hint)) links.audio.push(link);
-                    else if (/\.(jpe?g|png|webp|gif)(?:[?#]|$)|image|photo|picture/.test(hint)) links.image.push(link);
-                    else links.video.push(link);
-                }
-                if (/^[\s]*[{[]/.test(value)) { try { walk(JSON.parse(value), context, depth + 1); } catch {} }
-                return;
-            }
-            if (Array.isArray(value)) { for (const item of value) walk(item, context, depth + 1); return; }
-            if (typeof value === "object") for (const [key, item] of Object.entries(value)) walk(item, `${context}.${key}`, depth + 1);
-        };
-        walk(payload);
-
-        if (mode === "audio") {
-            for (const link of links.audio.slice(0, 3)) {
-                const audio = await downloadCandidate(link);
-                if (audio?.isAudio) return audio;
-            }
-        }
-        for (const link of links.video.slice(0, 4)) {
-            const video = await downloadCandidate(link);
-            if (!video) continue;
-            if (video.isImage) return video;
-            if (video.isAudio) return mode === "auto" ? video : null;
-            if (mode !== "audio") return video;
-            const audio = await audioFromVideo(video.buffer).catch(() => null);
-            if (audio) return { ...audio, isAudio: true };
-        }
-        if (mode === "auto" && !links.video.length) {
-            const images = [];
-            for (const link of links.image.slice(0, 10)) {
-                const image = await downloadCandidate(link);
-                if (image?.isImage) images.push(image.buffer);
-            }
-            if (images.length) return { buffer: images[0], images, isImage: true };
-        }
-        throw new Error(`Ryzendesu downloader returned no usable media URL (video=${links.video.length}, audio=${links.audio.length}, image=${links.image.length})`);
-    } catch (err) {
-        lastAutoDlError = String(err?.message || err).slice(0, 250);
-        console.log("[AUTODL][RYZENDESU-INSTAGRAM]", lastAutoDlError);
-        return null;
-    }
-}
-
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
 
     // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
     // Fail zali tar khalche june backup chaltat.
+    const instagram = /instagram\.com/i.test(url);
     if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com|youtube\.com\/shorts\//i.test(url)) {
         const media = await sayanMedia(url, mode);
         if (media) return media;
+
+        // Instagram's public API can return HTTP 500. Try OmegaTech, then yt-dlp,
+        // so one provider outage does not make AutoDL fail immediately.
+        if (instagram) {
+            // OmegaTech supports Instagram and is a more reliable second provider
+            // than scraping Instagram directly with yt-dlp.
+            if (mode === "audio") {
+                const omegaAudioResult = await omegaAudio(url).catch((err) => {
+                    console.log("[INSTAGRAM][OMEGA-AUDIO]", err?.message || err);
+                    return null;
+                });
+                if (omegaAudioResult?.buffer) return omegaAudioResult;
+            } else {
+                const omegaVideoResult = await omegaVideo(url).catch((err) => {
+                    console.log("[INSTAGRAM][OMEGA-VIDEO]", err?.message || err);
+                    return null;
+                });
+                if (omegaVideoResult?.buffer) return omegaVideoResult;
+            }
+
+            // Last fallback: direct extraction, which can fail when Instagram
+            // requires a logged-in session or blocks anonymous server requests.
+            const video = await ytdlpVideo(url).catch((err) => {
+                console.log("[INSTAGRAM][YTDLP]", err?.message || err);
+                return null;
+            });
+            if (video?.buffer) {
+                if (mode !== "audio") return video;
+                const audio = await audioFromVideo(video.buffer).catch(() => null);
+                if (audio) return { ...audio, isAudio: true };
+            }
+        }
     }
 
-    // AutoDL ("auto" mode) ani social links sathi OmegaTech vaparat nahi.
+    // AutoDL mode for other platforms does not use OmegaTech.
     const useOmega = youtube && mode !== "auto";
     if (useOmega && mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
@@ -2179,23 +2082,7 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     try {
         const youtube = /youtube\.com|youtu\.be/i.test(url);
         const instagram = /instagram\.com/i.test(url);
-        let media = instagram
-            ? await instagramAutoDlMedia(url, "auto")
-            : await fetchMediaFromUrl(url, "auto");
-        const reelLink = instagram && /\/(reel|reels|tv)\//i.test(url);
-        // A Reel must not be mistaken for its cover image; try the second
-        // endpoint and then yt-dlp if the first provider only returned a photo.
-        if (reelLink && media?.isImage) media = null;
-        if (instagram && !media) {
-            media = await instagramAutoDlMedia(url, "auto", "https://backend1.tioo.eu.org/api/downloader/igdl");
-            if (reelLink && media?.isImage) media = null;
-        }
-        if (instagram && !media) {
-            media = await ytdlpVideo(url).catch((err) => {
-                console.log("[AUTODL][INSTAGRAM-YTDLP]", err?.message || err);
-                return null;
-            });
-        }
+        const media = await fetchMediaFromUrl(url, "auto");
         let sent = false;
         let audio = null;
         if (media?.isImage) {
@@ -2223,7 +2110,7 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
             sent = true;
         }
         if (!sent && notifyOnFail) {
-            const reason = `⚠️ AutoDL could not retrieve this media.${instagram && lastAutoDlError ? `\nAPI error: ${lastAutoDlError}` : !instagram && lastSayanError ? `\nAPI error: ${lastSayanError}` : ""}`;
+            const reason = `⚠️ AutoDL could not retrieve this media.${lastSayanError ? `\nAPI error: ${lastSayanError}` : ""}`;
             await sock.sendMessage(remoteJid, { text: reason }, { quoted: msg }).catch(() => {});
         }
     } catch (err) {
