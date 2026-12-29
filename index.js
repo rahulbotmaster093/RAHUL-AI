@@ -161,7 +161,7 @@ const DEFAULT_SETTINGS = {
     afk: "",
     autoupdate: true,
     menutable: false,
-    menuTheme: "",
+    menuTheme: "simple1",
     autobgm: false,
     autovoice: false,
     bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
@@ -259,60 +259,83 @@ function loadSettings() {
     return { ...DEFAULT_SETTINGS };
 }
 
-// ===================== PERMANENT SETTINGS (Upstash Redis) =====================
-// Render deletes local files on restart / redeploy, so an online copy is kept.
-const REDIS_URL = String(process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
-const REDIS_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
-const SETTINGS_KEY = String(process.env.SETTINGS_KEY || "rahul-ai-settings").trim();
-let cloudReady = false; // stays false until the online copy is read, so defaults never overwrite it
-let cloudQueue = Promise.resolve();
+// ---- Permanent copy in a private WhatsApp group description (no token needed) ----
+// Render deletes local files on restart/redeploy, the WhatsApp group stays.
+const STORE_NAME = "RAHUL AI SETTINGS";
+const STORE_MARK = "RAHULCFG:";
+const STORE_LIMIT = 2048;
+let storeSock = null;
+let storeId = "";
+let storeReady = false;   // never upload before the old copy is read, or defaults would overwrite it
+let storeDirty = false;
+let storeError = "";
+let storeQueue = Promise.resolve();
+let storeBaseline = null;
+let storeTimer = null;
 
-async function redisCommand(command) {
-    const res = await fetch(REDIS_URL, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
-        body: JSON.stringify(command),
-        signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error(`Redis HTTP ${res.status}`);
-    return (await res.json()).result;
+const userPart = (jid) => String(jid || "").split(/[:@]/)[0];
+
+// only a group made by this number with nobody else in it is trusted
+function findStoreGroup(groups, sock) {
+    const me = [sock.user?.id, sock.user?.lid].map(userPart).filter(Boolean);
+    const mine = Object.values(groups).filter((g) => g.subject === STORE_NAME && g.participants?.length === 1
+        && [g.owner, g.ownerPn].some((j) => me.includes(userPart(j))));
+    return mine.find((g) => String(g.desc || "").startsWith(STORE_MARK)) || mine[0];
 }
 
-function pushSettings(json) {
-    if (!cloudReady) return;
-    cloudQueue = cloudQueue
-        .then(() => redisCommand(["SET", SETTINGS_KEY, json]))
-        .catch((err) => console.log("[SETTINGS] Online save failed:", err?.message || err));
-}
-
-async function restoreSettings() {
-    if (!REDIS_URL || !REDIS_TOKEN) {
-        console.log("[SETTINGS] Upstash not set: settings can be lost on restart/redeploy.");
-        return;
-    }
-    for (let attempt = 1; ; attempt++) {
-        try {
-            const saved = await redisCommand(["GET", SETTINGS_KEY]);
-            if (saved) {
-                JSON.parse(saved);
-                fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
-                fs.writeFileSync(CONFIG.SETTINGS_FILE, saved);
+async function restoreSettings(sock) {
+    storeSock = sock;
+    if (storeReady) return pushSettings();
+    clearTimeout(storeTimer);
+    try {
+        let group = findStoreGroup(await sock.groupFetchAllParticipating(), sock);
+        if (!group) group = await sock.groupCreate(STORE_NAME, []);
+        const desc = String(group.desc || "");
+        if (desc.startsWith(STORE_MARK)) {
+            const saved = JSON.parse(Buffer.from(desc.slice(STORE_MARK.length), "base64").toString("utf8"));
+            // keep anything the owner changed while the old copy was still loading
+            for (const [key, value] of Object.entries(saved)) {
+                if (JSON.stringify(settings[key]) === storeBaseline[key]) settings[key] = value;
             }
-            cloudReady = true;
-            if (!saved && fs.existsSync(CONFIG.SETTINGS_FILE)) pushSettings(fs.readFileSync(CONFIG.SETTINGS_FILE, "utf8"));
-            console.log(saved ? "[SETTINGS] Restored." : "[SETTINGS] No online copy yet.");
-            return;
-        } catch (err) {
-            console.log("[SETTINGS] Restore failed:", err?.message || err);
-            // do not start with default settings; exit so that Render starts the bot again
-            if (attempt >= 5) process.exit(1);
-            await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
         }
+        storeId = group.id; storeReady = true; storeError = "";
+        syncConfigFromSettings();
+        saveSettings(settings);
+        console.log("[SETTINGS] Permanent settings ready");
+    } catch (err) {
+        storeError = err?.message || String(err);
+        console.log("[SETTINGS] Restore failed, retrying:", storeError);
+        storeTimer = setTimeout(() => restoreSettings(storeSock), 60000);
+        storeTimer.unref();
     }
+}
+
+function pushSettings() {
+    storeQueue = storeQueue.then(async () => {
+        if (!storeReady || !storeDirty) return;
+        storeDirty = false;
+        try {
+            // only values that differ from the defaults, to stay inside the description limit
+            const changed = Object.fromEntries(Object.entries(settings)
+                .filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(DEFAULT_SETTINGS[k]))
+                .map(([k, v]) => [k, k === "updateNotified" ? v.slice(-3) : v]));
+            // prefix settings are always written
+            Object.assign(changed, { prefix: settings.prefix, noprefix: settings.noprefix });
+            const text = STORE_MARK + Buffer.from(JSON.stringify(changed)).toString("base64");
+            if (text.length > STORE_LIMIT) throw new Error("settings too large (use shorter captions/links)");
+            await storeSock.groupUpdateDescription(storeId, text);
+            storeError = "";
+        } catch (err) {
+            storeDirty = true; storeError = err?.message || String(err);
+            console.log("[SETTINGS] Permanent save failed:", storeError);
+        }
+    });
+    return storeQueue;
 }
 
 function saveSettings(nextSettings) {
-    pushSettings(JSON.stringify(nextSettings));
+    storeDirty = true;
+    pushSettings();
     try {
         fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
@@ -322,7 +345,8 @@ function saveSettings(nextSettings) {
 }
 
 function storageStatus() {
-    return cloudReady ? "✅ Settings saved permanently." : "⚠️ Saved locally only. Add Upstash in Render, or this is lost on restart.";
+    if (!storeReady || storeError) return `⚠️ Permanent save pending (${storeError || "loading"}).`;
+    return "✅ Settings saved permanently.";
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
@@ -333,7 +357,6 @@ for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], 
 if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
 if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 
-await restoreSettings();
 let settings = loadSettings();
 settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
 settings.prefix = normalizePrefix(settings.prefix);
@@ -342,6 +365,7 @@ const OLD_IMAGE_IDS = ["9bbEXsGeGi", "JrOBWN6WS4", "temp-1797953937430-n9m5f7"];
 for (const key of ["menuImage", "aliveImage"]) {
     if (OLD_IMAGE_IDS.some((id) => String(settings[key] || "").includes(id))) settings[key] = DEFAULT_SETTINGS[key];
 }
+storeBaseline = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, JSON.stringify(v)]));
 function syncConfigFromSettings() {
     settings.prefix = normalizePrefix(settings.prefix);
     CONFIG.PREFIX = settings.prefix;
@@ -2435,11 +2459,12 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Simple text menu 1", simple2: "Numbered command list", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
-const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "simple2");
-async function sendSimple2Menu(sock, jid) {
+// an old saved "simple2" now means "simple1", so the menu does not change after the update
+const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
+async function sendSimple1Menu(sock, jid) {
     const commandList = buildListCmd().split("\n\n").slice(1).join("\n\n");
     return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
@@ -2447,9 +2472,9 @@ async function sendSimple2Menu(sock, jid) {
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
-        if (theme === "simple" || theme === "simple1") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
-        if (theme === "simple2") return await sendSimple2Menu(sock, jid);
+        if (theme === "simple1") return await sendSimple1Menu(sock, jid);
         if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
         if (theme === "list") return await sendMenu2List(sock, jid, userName);
@@ -3066,11 +3091,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (/^false$/i.test(nextPrefix)) {
                         settings.noprefix = true;
                         saveSettings(settings);
+                        await pushSettings();
                         await reply(`${storageStatus()}\n✅ No-prefix mode is ON. Saved prefix \`${CONFIG.PREFIX}\` is unchanged. Use \`setprefix <symbol>\` to change it.`);
                         break;
                     }
                     if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol> | setprefix false\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
                     CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
+                    await pushSettings();
                     await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: setprefix false`);
                     break;
                 }
@@ -3432,6 +3459,7 @@ async function startBot() {
                 if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
                 startKeepAlive();
                 cardImages(sock, 10).catch(() => {});
+                await restoreSettings(sock);
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
                 await syncAlwaysOnlinePresence(sock);
                 const ownerJid = normalizeJid(sock.user?.id || "");
@@ -3489,9 +3517,12 @@ process.on("unhandledRejection", (err) => console.log("[UNHANDLED]", err?.messag
 function shutdown() {
     shuttingDown = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
-    try { activeSock?.ws?.close(); } catch {}
-    setTimeout(() => process.exit(0), 500);
+    const wait = new Promise((r) => setTimeout(r, 8000));
+    Promise.race([pushSettings(), wait]).finally(() => {
+        for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
+        try { activeSock?.ws?.close(); } catch {}
+        setTimeout(() => process.exit(0), 500);
+    });
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
