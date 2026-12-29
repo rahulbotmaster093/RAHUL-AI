@@ -161,7 +161,7 @@ const DEFAULT_SETTINGS = {
     afk: "",
     autoupdate: true,
     menutable: false,
-    menuTheme: "neo",
+    menuTheme: "nova",
     autobgm: false,
     autovoice: false,
     bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
@@ -2399,107 +2399,82 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    neo: "Neo card menu (new)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
+    nova: "Nova grid menu (new)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 // an old saved "simple2" now means "simple1", so the menu does not change after the update
-const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : "neo");
+const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : "nova");
 async function sendSimple1Menu(sock, jid) {
     const commandList = buildListCmd().split("\n\n").slice(1).join("\n\n");
     return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
 
-// Neo card menu: photo card + compact overview + category dropdown & buttons (no Download gate)
-async function sendNeoMenu(sock, jid, userName) {
-    const cats = allCategories();
-    const prefix = dp() || "off";
+// Nova grid menu: 2-column aligned cards in monospace frames as normal text (no Download button)
+function novaCleanLabel(item) {
+    const raw = String(item);
+    if (raw === "menutable on/off") return "";
+    return raw
+        .replace(/\s*on\/off$/i, "")
+        .replace(/\s*default\/multi$/i, "")
+        .replace(/^update\s+now$/i, "update")
+        .replace(/^rahulaiconnect=<SID>$/i, "rahulaiconnect");
+}
+
+function novaCard(list) {
+    const clean = [...new Set(list.map(novaCleanLabel).filter(Boolean))];
+    const left = [], right = [];
+    const mid = Math.ceil(clean.length / 2);
+    for (let i = 0; i < mid; i++) {
+        left.push(clean[i]);
+        right.push(clean[i + mid] || "");
+    }
+    const lines = ["╭" + "─".repeat(32) + "╮"];
+    for (let i = 0; i < left.length; i++) {
+        const l = String(left[i]).slice(0, 14).padEnd(14);
+        const r = String(right[i] || "").slice(0, 14).padEnd(14);
+        lines.push(`│ ${l}  ${r} │`);
+    }
+    lines.push("╰" + "─".repeat(32) + "╯");
+    return lines.join("\n");
+}
+
+function novaInfoBox(rows) {
+    const lines = ["╭" + "─".repeat(32) + "╮"];
+    for (const [label, val] of rows) {
+        const head = `${label} : `.padEnd(10);
+        lines.push(`│ ${(head + String(val)).slice(0, 30).padEnd(30)} │`);
+    }
+    lines.push("╰" + "─".repeat(32) + "╯");
+    return lines.join("\n");
+}
+
+async function sendNovaMenu(sock, jid, userName) {
+    const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
+    const cats = MENU2_CARDS.map(([title, list], i) => ({ title, emoji: icons[i] || "✦", list }));
+    const total = cats.reduce((n, c) => n + c.list.filter((x) => novaCleanLabel(x)).length, 0);
     const uptime = formatUptime(Date.now() - startTime);
-    const sampleMap = {
-        "MAIN": ["menu", "menu2", "alive"],
-        "DOWNLOAD": ["play", "song", "video"],
-        "SEARCH & AI": ["yts2", "image", "logo"],
-        "CONVERT": ["mp3", "tts", "sticker"],
-        "TOOLS": ["calc", "qr", "password"],
-        "FUN": ["quote", "joke", "dice"],
-        "SETTINGS": ["settings", "mode", "setprefix"],
-        "AUTO": ["autoping on/off", "autoread on/off", "autovv"],
-        "SYSTEM": ["ping", "uptime", "sysinfo"],
-        "CONNECT": ["pair", "connect"],
-    };
-    const overview = cats.map((c) => {
-        const sample = (sampleMap[c.title] || c.list.slice(0, 3)).map((x) => x.split(" ")[0]).join(" · ");
-        return `${c.emoji} *${c.title}* › ${sample}`;
-    }).join("\n");
-    const caption = [
-        `✦  *${boldSans(CONFIG.BOT_NAME.toUpperCase())}*  ✦`,
-        "_✦ Premium Menu ✦_",
-        "",
-        `👤 *User :* ${userName}`,
-        `👑 *Owner :* ${CONFIG.OWNER_NAME}`,
-        `⏱️ *Uptime :* ${uptime}`,
-        `⚡ *Mode :* ${String(settings.mode || "public").toUpperCase()}   ·   🔤 *Prefix :* ${prefix}`,
-        "",
-        "*▰▰▰  CATEGORIES  ▰▰▰*",
-        overview,
-    ].join("\n");
-
-    const catRows = cats.map((c, i) => ({
-        id: `${CONFIG.PREFIX}cat ${i + 1}`,
-        title: `${c.emoji} ${c.title}`,
-        description: `${c.list.length} commands`,
-    }));
-    const buttons = [
-        { name: "single_select", buttonParamsJson: JSON.stringify({
-            title: "📂 Open Menu",
-            sections: [
-                { title: "Select a category", rows: catRows },
-                { title: "Popular", rows: [
-                    { id: `${CONFIG.PREFIX}menu2`, title: "📖 Detailed Menu V2", description: "Commands with descriptions" },
-                    { id: `${CONFIG.PREFIX}allcmd`, title: "📜 All Commands", description: "Full command list" },
-                    { id: `${CONFIG.PREFIX}ping`, title: "🏓 Ping", description: "Check bot speed" },
-                    { id: `${CONFIG.PREFIX}owner`, title: "👑 Owner", description: "Contact owner" },
-                ] },
-            ],
-        }) },
-        quickButton("🏓 Ping", "ping"),
-        quickButton("⚙️ Settings", "settings"),
+    const parts = [
+        [
+            `✦  *${boldSans(CONFIG.BOT_NAME.toUpperCase())}*  ✦`,
+            `_Premium Menu  •  ${uptime}_`,
+        ].join("\n"),
+        "\`\`\`\n" + novaInfoBox([
+            ["USER", String(userName || "User")],
+            ["OWNER", String(CONFIG.OWNER_NAME || "Owner")],
+            ["MODE", `${String(settings.mode || "public").toUpperCase()}  (${dp() || "no"} prefix)`],
+        ]) + "\n\`\`\`",
     ];
-
-    const footerText = `${smallCaps("powered by")} ${smallCaps(CONFIG.OWNER_NAME)}`;
-    try {
-        const imageMessage = await prepareImage(sock, CONFIG.MENU_IMAGE);
-        const message = proto.Message.fromObject({
-            interactiveMessage: {
-                header: { hasMediaAttachment: true, imageMessage },
-                body: { text: caption },
-                footer: { text: footerText },
-                nativeFlowMessage: { buttons },
-            },
-        });
-        await sock.relayMessage(jid, message, { additionalNodes: NATIVE_FLOW_NODES });
-        return;
-    } catch (err) {
-        console.log("[NEO MENU] Interactive card failed:", err?.message || err);
+    for (const c of cats) {
+        parts.push(`${c.emoji} *${boldSans(c.title)}*\n\`\`\`\n${novaCard(c.list)}\n\`\`\``);
     }
-
-    // Fallback 1: image + numbered category list (reply with 1-10 by quoting this message)
-    const numberedCaption = `${caption}\n\n*Category नंबर पाठवा (1-${cats.length}):*\n` + cats.map((c, i) => `*${i + 1}.* ${c.emoji} ${c.title}`).join("\n");
-    let sent = null;
-    try {
-        sent = await sock.sendMessage(jid, { image: { url: CONFIG.MENU_IMAGE }, caption: numberedCaption });
-    } catch {
-        sent = await sock.sendMessage(jid, { text: numberedCaption });
-    }
-    if (sent?.key?.id) {
-        numberMenus.set(sent.key.id, catRows.map((r) => r.id));
-        if (numberMenus.size > 200) numberMenus.delete(numberMenus.keys().next().value);
-    }
+    parts.push(`✦ *${cats.length} Categories*  ·  *${total} Commands*\n_© ${boldSans(CONFIG.BOT_NAME.toUpperCase())}_`);
+    return sock.sendMessage(jid, { text: parts.join("\n\n") });
 }
 
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
-        if (theme === "neo") return await sendNeoMenu(sock, jid, userName);
+        if (theme === "nova") return await sendNovaMenu(sock, jid, userName);
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
         if (theme === "simple1") return await sendSimple1Menu(sock, jid);
@@ -3166,7 +3141,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "menu": { await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
                 case "menutheme": {
                     const rawTheme = (args[0] || "").toLowerCase();
-                    const requestedTheme = rawTheme === "new" ? "neo" : rawTheme;
+                    const requestedTheme = rawTheme === "new" ? "nova" : rawTheme;
                     const theme = requestedTheme === "simple" && ["1", "2"].includes(args[1])
                         ? `simple${args[1]}`
                         : requestedTheme.replace(/menu$/, "");
@@ -3189,8 +3164,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "menutable": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (["on", "off"].includes(stateArg)) {
-                        settings.menutable = false; settings.menuTheme = stateArg === "on" ? "neo" : "card"; saveSettings(settings);
-                        await reply(`✅ Menu theme set to *${stateArg === "on" ? MENU_THEMES.neo : MENU_THEMES.card}* — send *${dp()}menu*`);
+                        settings.menutable = false; settings.menuTheme = stateArg === "on" ? "nova" : "card"; saveSettings(settings);
+                        await reply(`✅ Menu theme set to *${stateArg === "on" ? MENU_THEMES.nova : MENU_THEMES.card}* — send *${dp()}menu*`);
                         break;
                     }
                     await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]);
