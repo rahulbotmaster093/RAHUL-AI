@@ -213,6 +213,12 @@ function getActiveTheme() {
     return THEMES.find((t) => t.id === id) || THEMES[0];
 }
 
+function normalizeAlwaysOnline(value) {
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value !== 0;
+    return /^(?:1|true|on|yes|enabled)$/i.test(String(value ?? "").trim());
+}
+
 function loadSettings() {
     try {
         if (fs.existsSync(CONFIG.SETTINGS_FILE)) {
@@ -261,6 +267,7 @@ async function restoreSettings() {
             if (found) {
                 const file = (await gistApi(`/gists/${found.id}`)).files[GIST_FILE];
                 Object.assign(settings, JSON.parse(file.content));
+                settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
                 gistId = found.id;
                 syncConfigFromSettings();
                 try { fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {}
@@ -304,6 +311,7 @@ if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
 if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 
 let settings = loadSettings();
+settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
 // Replace old default image URLs that are still saved in the settings file
 const OLD_IMAGE_IDS = ["9bbEXsGeGi", "JrOBWN6WS4", "temp-1797953937430-n9m5f7"];
 for (const key of ["menuImage", "aliveImage"]) {
@@ -339,6 +347,26 @@ let shuttingDown = false;
 
 const extraSockets = new Map();
 const socialDownloadDedupe = new Map();
+const presenceUpdateQueues = new WeakMap();
+
+function syncAlwaysOnlinePresence(sock) {
+    if (!sock || typeof sock.sendPresenceUpdate !== "function") return Promise.resolve();
+    const previous = presenceUpdateQueues.get(sock) || Promise.resolve();
+    const update = previous.catch(() => {}).then(() => {
+        const presence = settings.alwaysonline === true ? "available" : "unavailable";
+        return sock.sendPresenceUpdate(presence);
+    }).catch(() => {});
+    presenceUpdateQueues.set(sock, update);
+    return update;
+}
+
+async function syncAllAlwaysOnlinePresence() {
+    const sockets = new Set([
+        activeSock,
+        ...Array.from(extraSockets.values(), (entry) => entry.sock),
+    ].filter(Boolean));
+    await Promise.all(Array.from(sockets, syncAlwaysOnlinePresence));
+}
 
 // ===================== INLINE button.js HELPER =====================
 const numberMenus = new Map();
@@ -1076,6 +1104,7 @@ async function startExtraSession(sessionId, sessionHash, notifyJid = null, reply
 
     subSock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
         if (connection === "open") {
+            await syncAlwaysOnlinePresence(subSock);
             if (notifyJid && activeSock) {
                 await buttonJs.send(activeSock, notifyJid, replyMsg, {
                     text: `✅ *${CONFIG.BOT_NAME} EXTRA SESSION CONNECTED*\n🔑 ID: \`${sessionHash}\``,
@@ -2356,7 +2385,7 @@ function scheduleReconnect(reasonCode) {
 function startKeepAlive() {
     if (keepAliveTimer) clearInterval(keepAliveTimer);
     keepAliveTimer = setInterval(() => {
-        if (isConnected && activeSock && settings.alwaysonline) activeSock.sendPresenceUpdate("available").catch(() => {});
+        if (isConnected && activeSock && settings.alwaysonline) syncAlwaysOnlinePresence(activeSock);
     }, 45000);
 }
 
@@ -2681,7 +2710,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 const key = toggleMap[rawBody];
                 settings[key] = !settings[key];
                 saveSettings(settings);
-                if (key === "alwaysonline") await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
+                if (key === "alwaysonline") await syncAllAlwaysOnlinePresence();
                 const label = TOGGLES.find(([k]) => k === key)?.[1] || key;
                 await sendSettings(sock, remoteJid, msg, `${label}: ${settings[key] ? "ON ✅" : "OFF ❌"}`);
                 continue;
@@ -2693,7 +2722,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             };
             const body = buttonMap[rawBody] || rawBody;
 
-            if (settings.alwaysonline) sock.sendPresenceUpdate("available").catch(() => {});
+            if (settings.alwaysonline) syncAlwaysOnlinePresence(sock);
             if (settings.autoreact && !msg.key.fromMe && !isTap) {
                 const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
                 sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
@@ -3137,7 +3166,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${cmd} on | off`);
                     settings[cmd] = stateArg === "on"; saveSettings(settings);
-                    if (cmd === "alwaysonline") await sock.sendPresenceUpdate(settings.alwaysonline ? "available" : "unavailable").catch(() => {});
+                    if (cmd === "alwaysonline") await syncAllAlwaysOnlinePresence();
                     await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
                     break;
                 }
@@ -3368,7 +3397,7 @@ async function startBot() {
                 startKeepAlive();
                 cardImages(sock, 10).catch(() => {});
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
-                if (settings.alwaysonline) { try { await sock.sendPresenceUpdate("available"); } catch {} }
+                await syncAlwaysOnlinePresence(sock);
                 const ownerJid = normalizeJid(sock.user?.id || "");
                 // sent once for every new deploy (and after "update now")
                 const commit = String(process.env.RENDER_GIT_COMMIT || "");
