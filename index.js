@@ -161,7 +161,7 @@ const DEFAULT_SETTINGS = {
     afk: "",
     autoupdate: true,
     menutable: false,
-    menuTheme: "simple1",
+    menuTheme: "simple2",
     autobgm: false,
     autovoice: false,
     bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
@@ -259,7 +259,75 @@ function loadSettings() {
     return { ...DEFAULT_SETTINGS };
 }
 
+// ===== PERMANENT SETTINGS (secret GitHub gist, survives restart / update / redeploy) =====
+const GIST_TOKEN = String(process.env.SETTINGS_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
+const GIST_FILE = `rahul-ai-settings-${String(process.env.OWNER_NUMBER || process.env.RENDER_SERVICE_NAME || "main").replace(/[^\w-]/g, "")}.json`;
+let gistId = "";
+let gistReady = false;
+let gistDirty = false;
+let gistTimer = null;
+let gistQueue = Promise.resolve();
+
+async function gistApi(url, options = {}) {
+    const res = await fetch(`https://api.github.com${url}`, {
+        ...options,
+        headers: { Authorization: `Bearer ${GIST_TOKEN}`, Accept: "application/vnd.github+json", "User-Agent": "RAHUL-AI" },
+        signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw Object.assign(new Error(`GitHub HTTP ${res.status}`), { status: res.status });
+    return res.json();
+}
+
+function pushSettings() {
+    clearTimeout(gistTimer);
+    gistQueue = gistQueue.then(async () => {
+        if (!gistReady || !gistDirty) return;
+        gistDirty = false;
+        const body = JSON.stringify({ description: "RAHUL AI settings", public: false, files: { [GIST_FILE]: { content: JSON.stringify(settings, null, 2) } } });
+        try {
+            const saved = await gistApi(gistId ? `/gists/${gistId}` : "/gists", { method: gistId ? "PATCH" : "POST", body });
+            gistId = saved.id;
+        } catch (err) {
+            gistDirty = true;
+            console.log("[SETTINGS] Cloud save failed:", err?.message || err);
+            gistTimer = setTimeout(pushSettings, 30000);
+        }
+    });
+    return gistQueue;
+}
+
+async function restoreSettings() {
+    if (!GIST_TOKEN) return console.log("[SETTINGS] GITHUB_TOKEN missing: settings will be lost on redeploy.");
+    for (;;) {
+        try {
+            let found;
+            for (let page = 1; !found; page++) {
+                const list = await gistApi(`/gists?per_page=100&page=${page}`);
+                found = list.find((g) => g.files?.[GIST_FILE]);
+                if (list.length < 100) break;
+            }
+            if (found) {
+                const gist = await gistApi(`/gists/${found.id}`);
+                Object.assign(settings, JSON.parse(gist.files[GIST_FILE].content));
+                gistId = found.id;
+                syncConfigFromSettings();
+            }
+            gistReady = true;
+            saveSettings(settings);
+            return console.log("[SETTINGS] Permanent storage ready.");
+        } catch (err) {
+            console.log("[SETTINGS] Restore failed:", err?.message || err);
+            // wrong token: start anyway, but never overwrite the saved copy
+            if (err.status === 401 || err.status === 403) return;
+            await new Promise((r) => setTimeout(r, 5000));
+        }
+    }
+}
+
 function saveSettings(nextSettings) {
+    gistDirty = true;
+    clearTimeout(gistTimer);
+    gistTimer = setTimeout(pushSettings, 1000);
     try {
         fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
@@ -269,17 +337,7 @@ function saveSettings(nextSettings) {
 }
 
 function storageStatus() {
-    return "✅ Settings saved locally (a redeploy on Render resets them).";
-}
-
-// one-time cleanup: leave the old settings group made by an earlier version
-async function leaveOldSettingsGroup(sock) {
-    try {
-        const groups = Object.values(await sock.groupFetchAllParticipating());
-        for (const g of groups) {
-            if (g.subject === "RAHUL AI SETTINGS" && g.participants?.length === 1 && String(g.desc || "").startsWith("RAHULCFG:")) await sock.groupLeave(g.id);
-        }
-    } catch (err) { console.log("[CLEANUP]", err?.message || err); }
+    return gistReady ? "✅ Settings saved permanently." : "⚠️ Saved only until redeploy. Add a valid GITHUB_TOKEN in Render.";
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
@@ -1187,22 +1245,11 @@ async function sendTableMenu(sock, jid, userName) {
         ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
     ];
-    try {
-        await sendRichTable(sock, jid, header, groups.map(([title, list]) => {
-            const rows = [[title, "CMD", "LIST"]];
-            for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
-            return rows;
-        }));
-        return true;
-    } catch {
-        return sendBoxMenu(sock, jid, userName);
-    }
-}
-
-async function sendRichTable(sock, jid, header, tables) {
     const submessages = [{ messageType: 2, messageText: header }];
     const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
-    for (const rows of tables) {
+    for (const [title, list] of groups) {
+        const rows = [[title, "CMD", "LIST"]];
+        for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
         submessages.push({ messageType: 4, tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) } });
         primitives.push({ rows: rows.map((cells, i) => ({ is_header: i === 0, cells })), __typename: "GenATableUXPrimitive" });
     }
@@ -1215,12 +1262,18 @@ async function sendRichTable(sock, jid, header, tables) {
                     messageType: 1,
                     submessages,
                     unifiedResponse: { data },
-                    contextInfo: { forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" } },
+                    contextInfo: { isForwarded: true, forwardingScore: 1, forwardOrigin: 4, forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" } },
                 },
             },
         },
     };
-    await sock.relayMessage(jid, proto.Message.fromObject(content), {});
+    try {
+        const message = proto.Message.fromObject(content);
+        await sock.relayMessage(jid, message, {});
+        return true;
+    } catch {
+        return sendBoxMenu(sock, jid, userName);
+    }
 }
 
 function buildMenu() {
@@ -1341,60 +1394,7 @@ async function cardImages(sock, count) {
         })));
 }
 
-// ===================== CARDS FOLLOW MENUTHEME =====================
-async function sendThemedCards(sock, jid, theme, title, cards) {
-    const toCommand = (id) => {
-        if (id.startsWith("toggle_")) {
-            const key = id.slice(7);
-            return `${dp()}${key} ${settings[key] ? "off" : "on"}`;
-        }
-        return `${dp()}${id.startsWith(CONFIG.PREFIX) ? id.slice(CONFIG.PREFIX.length) : id}`;
-    };
-    const head = String(title).replace(/\s*— swipe ➡️/, "");
-    const sections = cards.map((card) => {
-        const [first, ...rest] = card.text.split("\n");
-        const buttons = (card.buttons || []).map((b) => JSON.parse(b.buttonParamsJson));
-        return {
-            name: first.replace(/[┌─⬟]/g, "").trim(),
-            lines: rest.filter((l) => !l.startsWith("└")).map((l) => l.replace(/^│\s?/, "")).filter((l) => l.trim()),
-            buttons,
-            commands: buttons.map((b) => toCommand(b.id)),
-        };
-    });
-    const all = sections.flatMap((c) => c.buttons);
-    const info = [head, ...sections.map((c) => [`*${c.name}*`, ...c.lines].join("\n"))].join("\n\n");
-
-    if (theme === "button") {
-        if (info.length > 255) await sock.sendMessage(jid, { text: info });
-        const options = all.map((b) => ({ id: b.id, text: b.display_text }));
-        // a WhatsApp poll holds 12 options at most
-        for (let i = 0; i < options.length; i += 12) await sendPollButtons(sock, jid, options.slice(i, i + 12), info.length > 255 ? head : info);
-        return;
-    }
-    if (["list", "dashboard", "tap"].includes(theme)) {
-        const imageMessage = await prepareImage(sock, CONFIG.MENU_IMAGE);
-        const buttons = theme === "dashboard"
-            ? cards.flatMap((c) => c.buttons || [])
-            : [{ name: "single_select", buttonParamsJson: JSON.stringify({
-                title: "📂 Options",
-                sections: sections.filter((c) => c.buttons.length).map((c) => ({ title: c.name, rows: c.buttons.map((b) => ({ id: b.id, title: b.display_text })) })),
-            }) }];
-        return sendInteractive(sock, jid, imageMessage, info, buttons);
-    }
-    if (theme === "table") {
-        return sendRichTable(sock, jid, head, sections.map((c) => [[c.name], ...[...c.lines, ...c.commands].map((l) => [l])]));
-    }
-    const text = theme === "simple"
-        ? [banner(), head, ...sections.map((c) => box(c.name, [...c.lines, ...cmds(c.commands.map((x) => x.slice(dp().length)))]))]
-        : theme === "simple1"
-            ? [`🤖 *RAHUL AI*`, head, ...sections.map((c) => [`*╭─〔 ${boldSans(c.name)} 〕*`, ...c.lines.map((l) => `*│* ${l}`), ...c.commands.map((x, i) => `*│* \`${String(i + 1).padStart(2, "0")}\` ${x}`), "*╰───────────◆*"].join("\n"))]
-            : [head, ...sections.map((c) => [`┌──〔 ${c.name} 〕`, ...c.lines.map((l) => `│ ${l}`), ...c.commands.map((x) => `│ • ${x}`), "└──────────────◇"].join("\n"))];
-    return sock.sendMessage(jid, { text: text.join("\n\n") });
-}
-
 async function sendCarousel(sock, jid, title, cards, firstImage) {
-    const theme = currentMenuTheme();
-    if (theme !== "card") return sendThemedCards(sock, jid, theme, title, cards);
     const images = await cardImages(sock, cards.length);
     if (firstImage) images[0] = await prepareImage(sock, firstImage).catch(() => images[0]);
     const message = proto.Message.fromObject({
@@ -1719,7 +1719,7 @@ function menuTitle(page) {
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
-    if (settings.buttons || currentMenuTheme() !== "card") {
+    if (settings.buttons) {
         try { return await sendSettingsCards(sock, jid, changed); }
         catch (err) { console.log("[SETTINGS] Cards failed:", err?.message || err); }
     }
@@ -2449,12 +2449,11 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Simple text menu 1", simple2: "Numbered command list with image", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
-// an old saved "simple2" now means "simple1", so the menu does not change after the update
-const currentMenuTheme = () => (settings.menuTheme === "simple2" ? "simple1" : MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
-async function sendSimple1Menu(sock, jid) {
+const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "simple2");
+async function sendSimple2Menu(sock, jid) {
     const commandList = buildListCmd().split("\n\n").slice(1).join("\n\n");
     return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
@@ -2462,9 +2461,9 @@ async function sendSimple1Menu(sock, jid) {
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
-        if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "simple" || theme === "simple1") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
-        if (theme === "simple1") return await sendSimple1Menu(sock, jid);
+        if (theme === "simple2") return await sendSimple2Menu(sock, jid);
         if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
         if (theme === "list") return await sendMenu2List(sock, jid, userName);
@@ -3190,7 +3189,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "ping": {
                     const t0 = Date.now();
                     await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
-                    await sendPing(sock, remoteJid, Date.now() - t0, true);
+                    await sendPing(sock, remoteJid, Date.now() - t0, (args[0] || "").toLowerCase() === "card");
                     break;
                 }
                 case "ping2": {
@@ -3447,7 +3446,6 @@ async function startBot() {
                 if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
                 startKeepAlive();
                 cardImages(sock, 10).catch(() => {});
-                await leaveOldSettingsGroup(sock);
                 printLedBanner(Math.floor(Date.now() / 1000) % 8, "ONLINE");
                 await syncAlwaysOnlinePresence(sock);
                 const ownerJid = normalizeJid(sock.user?.id || "");
@@ -3507,7 +3505,9 @@ function shutdown() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
     try { activeSock?.ws?.close(); } catch {}
-    setTimeout(() => process.exit(0), 500);
+    const exit = () => process.exit(0);
+    pushSettings().finally(() => setTimeout(exit, 500));
+    setTimeout(exit, 10000);
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
@@ -3515,7 +3515,7 @@ process.once("SIGINT", shutdown);
 startHealthServer();
 printLedBanner(0, "BOOTING");
 getYtdlp(); // prepared in the background, so the first song is quick
-startBot();
+restoreSettings().finally(startBot);
 
 // ===================== RAHUL AI CARD IMAGES (do not edit) =====================
 function embeddedImage(n) {
