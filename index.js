@@ -1804,22 +1804,31 @@ function collectSayanLinks(payload) {
 
     const add = (raw, context = "") => {
         if (typeof raw !== "string") return;
-        const matches = raw.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+        const matches = raw.replace(/\\\//g, "/").match(/https?:\/\/[^\s"'<>]+/gi) || [];
         for (let link of matches) {
             link = link.replace(/[),.;\]}]+$/, "");
             if (!/^https?:\/\//i.test(link) || seen.has(link)) continue;
-            if (/thumbnail|thumb|avatar|profile|cover|image|\.jpe?g(?:\?|$)|\.png(?:\?|$)|\.webp(?:\?|$)/i.test(context + " " + link)) continue;
+
+            const lowerContext = context.toLowerCase();
+            const lowerLink = link.toLowerCase();
+            const isImageFile = /\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.test(lowerLink);
+            const isThumbnail = /(thumbnail|thumb|avatar|profile|cover|poster|preview)/i.test(lowerContext);
+            if (isImageFile || isThumbnail) continue;
+
             seen.add(link);
-            (/(^|[._-])(audio|mp3|music|sound)([._-]|$)/i.test(context) ? found.audio : found.video).push(link);
+            const audioHint = /(audio|mp3|music|sound|m4a|aac|ogg)/i.test(lowerContext) ||
+                /\.(mp3|m4a|aac|ogg|wav|flac)(?:[?#]|$)/i.test(lowerLink);
+            if (audioHint) found.audio.push(link);
+            else found.video.push(link);
         }
     };
 
     const walk = (value, context = "", depth = 0) => {
-        if (depth > 8 || value == null) return;
+        if (depth > 10 || value == null) return;
         if (typeof value === "string") {
             add(value, context);
-            // Some workers return JSON as a string rather than a JSON object.
-            if (/^[\s]*[{\[]/.test(value)) {
+            // Some Workers return JSON as a string rather than a JSON object.
+            if (/^[\s]*[{[]/.test(value)) {
                 try { walk(JSON.parse(value), context, depth + 1); } catch {}
             }
             return;
@@ -1900,14 +1909,29 @@ async function sayanInstagramMedia(url, mode = "auto") {
         });
         if (!response.ok) throw new Error(`API HTTP ${response.status}`);
 
-        const contentType = response.headers.get("content-type") || "";
-        let payload;
-        if (contentType.includes("application/json")) {
-            payload = await response.json();
-        } else {
-            const body = await response.text();
-            try { payload = JSON.parse(body); } catch { payload = body; }
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+
+        // Support APIs that return the media file itself as well as JSON links.
+        if (contentType.startsWith("video/") || contentType.startsWith("audio/")) {
+            const directBuffer = Buffer.from(await response.arrayBuffer());
+            if (directBuffer.length > 4096 && directBuffer.length <= 90 * 1024 * 1024) {
+                if (contentType.startsWith("video/") && hasVideoTrack(directBuffer) && mode !== "audio") {
+                    return { buffer: directBuffer, isAudio: false };
+                }
+                if (contentType.startsWith("audio/") && isValidAudioBuffer(directBuffer)) {
+                    return { buffer: directBuffer, isAudio: true, mimetype: contentType.split(";")[0] };
+                }
+                if (contentType.startsWith("video/") && mode === "audio" && hasVideoTrack(directBuffer)) {
+                    const mp3 = await transcodeToCleanMp3(directBuffer).catch(() => null);
+                    if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
+                }
+            }
+            throw new Error("API returned an invalid media file");
         }
+
+        let payload;
+        const body = await response.text();
+        try { payload = JSON.parse(body); } catch { payload = body; }
 
         if (payload && typeof payload === "object" &&
             (payload.success === false || payload.status === false || payload.error)) {
