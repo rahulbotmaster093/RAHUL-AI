@@ -139,6 +139,7 @@ const DEFAULT_SETTINGS = {
     alwaysonline: false,
     mode: "public",
     autoreact: false,
+    autodl: true,
     autoping: false,
     autoread: false,
     afk: "",
@@ -347,6 +348,7 @@ const pollButtons = new Map();
 const TOGGLES = [
     ["autostatusview", "👀 StatusView"],
     ["autoreact", "😍 AutoReact"],
+    ["autodl", "📥 AutoDL"],
     ["alwaysonline", "🟢 AlwaysOnline"],
     ["autoping", "🏓 AutoPing"],
     ["noprefix", "🔓 NoPrefix"],
@@ -1666,6 +1668,27 @@ function buildSettingsText() {
     ].join("\n\n");
 }
 
+// ===================== COMMAND REACTIONS =====================
+const COMMAND_REACTS = {
+    play: "🎧", ytplay: "🎧", song: "🎵", music: "🎼", video: "🎬", yts2: "🔎", ytmp3: "🎙️", ytmp4: "📥", ymp4: "📥", fb: "📘", mp3: "🎶",
+    menu: "📜", menu2: "📜", menu3: "📜", allcmd: "📜", menulist: "📜", listcmd: "📜", list2: "📜",
+    ping: "🏓", ping2: "🛰️", ping3: "🚀", alive: "💚", uptime: "⏱️", settings: "⚙️", update: "🔄", restart: "♻️",
+    sticker: "🖼️", toimg: "🖼️", image: "🖼️", logo: "🎨", weather: "🌦️", wiki: "📚", define: "📖", translate: "🌐", tr: "🌐",
+    tts: "🗣️", calc: "🧮", qr: "🔳", short: "🔗", tourl: "☁️", upload: "☁️", geturl: "☁️", uguu: "☁️",
+    quote: "💬", q: "💬", fact: "💡", joke: "😂", dice: "🎲", coin: "🪙", owner: "👑", pair: "🔑",
+};
+const commandReact = (cmd) => COMMAND_REACTS[cmd] || "⚡";
+
+// ===================== AUTO DOWNLOAD =====================
+const AUTODL_HOSTS = /(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|youtube\.com|youtu\.be|tiktok\.com|twitter\.com|x\.com)$/i;
+function findSocialLink(text = "") {
+    for (const raw of text.match(/https?:\/\/[^\s]+/gi) || []) {
+        const url = raw.replace(/[)>\].,]+$/, "");
+        try { if (AUTODL_HOSTS.test(new URL(url).hostname)) return url; } catch {}
+    }
+    return null;
+}
+
 // ===================== SOCIAL API HELPERS =====================
 function extractFirstUrl(text = "") {
     const m = text.match(/https?:\/\/[^\s]+/i);
@@ -1999,8 +2022,8 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         if (media) return media;
     }
 
-    // Auto mode ani social links sathi OmegaTech vaparat nahi.
-    const useOmega = youtube && mode !== "auto";
+    // YouTube sathi OmegaTech pahile.
+    const useOmega = youtube;
     if (useOmega && mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
         if (audio) return audio;
@@ -2045,7 +2068,6 @@ async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false
     socialDownloadDedupe.set(key, Date.now());
     try {
         const youtube = /youtube\.com|youtu\.be/i.test(url);
-        const instagram = /instagram\.com/i.test(url);
         const media = await fetchMediaFromUrl(url, "auto");
         let sent = false;
         let audio = null;
@@ -2058,7 +2080,7 @@ async function runSocialDownload(sock, remoteJid, msg, url, notifyOnFail = false
             const videoSent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
             sent = Boolean(videoSent);
             // Extract audio from the downloaded video, not from the original Instagram page.
-            if (videoSent && (instagram || youtube)) {
+            if (videoSent) {
                 audio = await audioFromVideo(media.buffer).catch((err) => {
                     console.log("[SOCIAL-DOWNLOAD][AUDIO-EXTRACT]", err?.message || err);
                     return null;
@@ -2470,7 +2492,7 @@ const KNOWN_COMMANDS = new Set([
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice",
-    "autostatusview", "alwaysonline", "autoreact",
+    "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
     "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "channelreact",
@@ -2527,7 +2549,7 @@ function isOwnerNumber(msg) {
 const ADMIN_COMMANDS = new Set([
     "setup",
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
-    "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact",
+    "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
 
@@ -2777,7 +2799,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             }
 
             const toggleMap = {
-                toggle_autostatusview: "autostatusview", toggle_autoreact: "autoreact",
+                toggle_autostatusview: "autostatusview", toggle_autoreact: "autoreact", toggle_autodl: "autodl",
                 toggle_alwaysonline: "alwaysonline", toggle_autoping: "autoping", toggle_autoread: "autoread", toggle_noprefix: "noprefix",
                 toggle_chatbot: "chatbot", toggle_autovv: "autovv", toggle_autoupdate: "autoupdate", toggle_autobgm: "autobgm", toggle_autovoice: "autovoice",
             };
@@ -2853,6 +2875,19 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && (args[0] === "2" || args[0] === "3")) cmd += args[0];
 
+            const isCommand = KNOWN_COMMANDS.has(cmd) && (Boolean(rescue) || fromMenu || Boolean(buttonMap[rawBody]) || settings.noprefix !== hasPrefix);
+            const node = unwrapMessageNode(msg.message);
+            if (settings.autodl && !isCommand && canUse && !remoteJid.endsWith("@newsletter") && !node?.imageMessage && !node?.videoMessage) {
+                const link = findSocialLink(body);
+                if (link) {
+                    sock.sendMessage(remoteJid, { react: { text: "⏳", key: msg.key } }).catch(() => {});
+                    runSocialDownload(sock, remoteJid, msg, link, true)
+                        .then(() => sock.sendMessage(remoteJid, { react: { text: "📥", key: msg.key } }))
+                        .catch(() => {});
+                    continue;
+                }
+            }
+
             // NoPrefix ON: only without prefix. OFF: only with prefix. Button and menu taps always work.
             if (!rescue && !fromMenu && !buttonMap[rawBody]) {
                 if (settings.noprefix && hasPrefix) continue;
@@ -2876,6 +2911,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             if (ADMIN_COMMANDS.has(cmd) && !isAdmin) { if (!isExtra) await reply("❌ Owner only command."); continue; }
             if (cmd === "mode" && !isOwner) { if (!isExtra) await reply("❌ Owner only command."); continue; }
+
+            sock.sendMessage(remoteJid, { react: { text: commandReact(cmd), key: msg.key } }).catch(() => {});
 
             if (settings.autobgm && cmd !== "autobgm" && cmd !== "autovoice") sendBgm(sock, remoteJid, msg);
 
@@ -3220,6 +3257,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "autostatusview":
                 case "alwaysonline":
                 case "autoreact":
+                case "autodl":
                 case "autoping":
                 case "autoread":
                 case "autoupdate": {
