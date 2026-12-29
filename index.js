@@ -21,11 +21,12 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.2.0";
+const BOT_RELEASE = "V1.2.1";
 const CHANGELOG = [
     "New OmegaTech download API for play, song, video, Instagram and Facebook",
     "Old slow download APIs removed",
-    "Fixed the broken video file error",
+    "Improved public Instagram AutoDL and video/audio handling",
+    "Short single-message restart and update notifications",
     "All existing commands retained",
 ];
 
@@ -141,7 +142,6 @@ const DEFAULT_SETTINGS = {
     menuImageMode: "multi",
     noprefix: true,
     prefix: ".",
-    statusCaption: "",
     botName: CONFIG.BOT_NAME,
     ownerName: CONFIG.OWNER_NAME,
     ownerNumber: CONFIG.OWNER_NUMBER,
@@ -150,6 +150,7 @@ const DEFAULT_SETTINGS = {
     menuStyle: "default",
     themeId: 1,
     pingStyle: "⚡ {bot} Pong! | {ms}ms",
+    statusCaption: "",
     chatbot: false,
     autovv: false,
     menuSize: "default",
@@ -238,7 +239,7 @@ async function gistApi(url, method = "GET", body) {
 }
 
 async function restoreSettings() {
-    if (!String(process.env.GITHUB_TOKEN || "").trim()) { gistError = "GITHUB_TOKEN missing; persistent backup is unavailable"; console.log("[SETTINGS]", gistError); return; }
+    if (!process.env.GITHUB_TOKEN) return console.log("[SETTINGS] GITHUB_TOKEN not set: settings reset on restart.");
     for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
             let found;
@@ -268,7 +269,7 @@ async function restoreSettings() {
 }
 
 function storageStatus() {
-    if (!String(process.env.GITHUB_TOKEN || "").trim()) return "❌ NOT permanent: add GITHUB_TOKEN with the gist scope in your hosting Environment";
+    if (!process.env.GITHUB_TOKEN) return "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
     if (!gistReady || gistError) return `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
     return "✅ Saved permanently (stays after restart and update)";
 }
@@ -306,6 +307,8 @@ function syncConfigFromSettings() {
     if (settings.menuImage) CONFIG.MENU_IMAGE = String(settings.menuImage);
     if (settings.aliveImage) CONFIG.ALIVE_IMAGE = String(settings.aliveImage);
     CONFIG.STARTUP_IMAGE = CONFIG.MENU_HEADER_IMAGE = CONFIG.MENU_IMAGE;
+    settings.menuStyle = "default";
+    settings.themeId = 1;
 }
 syncConfigFromSettings();
 
@@ -1217,7 +1220,7 @@ function buildMenu2() {
             ["autoping on|off", "Changing ping styles"], ["autoread on|off", "Mark messages read"], ["menu3", "Tap to run menu"],
             ["sticker / toimg", "Image and sticker"], ["weather / wiki / define", "Lookups"], ["remind / poll / groupinfo / afk", "Utilities"], ["menutable on|off", "Table menu"], ["menuimg default|multi", "Card images"],
             ["update now / autoupdate on|off", "Updates"], ["clear", "Delete this chat"], ["settings", "Live ON/OFF toggles"],
-            ["setprefix / changecaption / setimg / setaliveimg / setping", "Customize bot"],
+            ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
             ["ping / ping2 / ping3 / stats / uptime / sysinfo / time", "Diagnostics"],
             ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
         ]),
@@ -1243,7 +1246,7 @@ const MENU2_CARDS = [
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
-    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
+    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autodl", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
@@ -1370,20 +1373,14 @@ async function sendSettingsCards(sock, jid, changed) {
 
 // ===================== UPDATE: SWIPE CARD STYLE =====================
 async function sendUpdateCards(sock, jid, info, state) {
-    const heading = { new: "🆕 New update available!", updated: "✅ Bot updated!", latest: "✅ The bot is on the latest code." }[state];
+    const heading = state === "new" ? "🆕 Update available" : state === "updated" ? "✅ Update completed" : "✅ RAHUL AI is up to date";
     const version = BOT_RELEASE;
-    const note = info.message || "No message";
-    const changes = state === "new" ? ["Tap Update now to install"] : CHANGELOG.map((c) => `• ${c}`);
-    const buttons = [quickButton("🚀 Update now", "update now"), quickButton("🔍 Check update", "update")];
-    try {
-        await sendCarousel(sock, jid, `${CONFIG.BOT_NAME} - ${heading}`, [
-            { text: cardBox("update", [heading, `📝 ${note}`, `🔖 Version: ${version}`]), buttons },
-            { text: cardBox("what changed", changes), buttons },
-        ]);
-    } catch (err) {
-        console.log("[UPDATE] Card failed:", err?.message || err);
-        await sock.sendMessage(jid, { text: [`${heading}`, `📝 ${note}`, `Version: ${version}`, "", ...changes].join("\n") });
-    }
+    const note = String(info?.message || "").trim();
+    // One compact message only: no carousel, second card, or duplicate fallback.
+    const lines = [heading, `🤖 ${CONFIG.BOT_NAME} | ${version}`];
+    if (note && state === "new") lines.push(note.slice(0, 180));
+    if (state === "new") lines.push(`Use ${CONFIG.PREFIX}update now to install.`);
+    await sock.sendMessage(jid, { text: lines.join("\n") });
 }
 
 // ===================== LISTCMD =====================
@@ -1799,31 +1796,73 @@ async function downloadRealVideo(link) {
 }
 
 async function instagramMedia(url) {
-    // remove tracking text such as ?avpt=... or ?igsh=...
-    const clean = url.split("?")[0].replace(/\/?$/, "/");
-
-    // 1) yt-dlp
-    const file = path.join(os.tmpdir(), `rahul-ig-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
-    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "--max-filesize", "90M", "-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "-o", file, clean], 90000);
-    let buf = null;
-    if (ok) { try { buf = fs.readFileSync(file); } catch {} }
-    try { fs.unlinkSync(file); } catch {}
-    if (buf && hasVideoTrack(buf)) return { buffer: buf, isAudio: false };
-
-    // 2) public embed page
+    let clean;
     try {
-        const res = await fetch(`${clean}embed/captioned/`, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(20000) });
-        const raw = (await res.text()).match(/video_url\\?":\\?"(.*?)\\?"/)?.[1];
-        if (raw) {
-            const video = await downloadRealVideo(raw.replace(/\\+\//g, "/").replace(/\\+u0026/g, "&"));
+        const parsed = new URL(String(url).trim());
+        const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+        if (host !== "instagram.com" && !host.endsWith(".instagram.com")) return null;
+        const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
+        if (!match) return null;
+        clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
+    } catch { return null; }
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-ig-"));
+    try {
+        // Use an extension template: Instagram may return mp4, webm, or another valid container.
+        const output = path.join(dir, "media.%(ext)s");
+        const args = [
+            "--no-playlist", "--no-warnings", "--no-progress", "--retries", "3",
+            "--fragment-retries", "3", "--extractor-retries", "3", "--socket-timeout", "20",
+            "--force-ipv4", "--max-filesize", "90M", "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+            "--merge-output-format", "mp4", "-o", output, "--", clean,
+        ];
+        const ok = await runCmd("yt-dlp", args, 120000);
+        if (ok) {
+            for (const name of fs.readdirSync(dir)) {
+                if (!/^media\.(mp4|m4v|webm|mkv|mov)$/i.test(name)) continue;
+                const file = path.join(dir, name);
+                const stat = fs.statSync(file);
+                if (!stat.isFile() || stat.size < 16000 || stat.size > 90 * 1024 * 1024) continue;
+                const buffer = fs.readFileSync(file);
+                if (hasVideoTrack(buffer)) return { buffer, isAudio: false };
+            }
+        }
+        console.log("[INSTA] yt-dlp did not return a valid public video. Check login/rate-limit restrictions.");
+    } catch (err) {
+        console.log("[INSTA] yt-dlp:", err?.message || err);
+    } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+
+    // Public embed fallback. Instagram may block this when login is required.
+    try {
+        const res = await fetch(`${clean}embed/`, {
+            headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" },
+            signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`embed HTTP ${res.status}`);
+        const html = await res.text();
+        const match = html.match(/"video_url"\s*:\s*("(?:[^"\\]|\\.)*")/);
+        if (match) {
+            const videoUrl = JSON.parse(match[1]);
+            const video = await downloadRealVideo(videoUrl);
             if (video) return video;
         }
     } catch (err) { console.log("[INSTA] embed:", err?.message || err); }
     return null;
 }
-
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
+
+    // Instagram URLs need their own resolver first; generic API responses often contain page URLs, not media bytes.
+    if (/instagram\.com/i.test(url)) {
+        const ig = await instagramMedia(url).catch((err) => { console.log("[INSTA]", err?.message || err); return null; });
+        if (ig?.buffer) {
+            if (mode !== "audio") return ig;
+            const mp3 = await transcodeToCleanMp3(ig.buffer);
+            if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
+        }
+    }
 
     // 1) OmegaTech API
     if (mode === "audio") {
@@ -1838,14 +1877,6 @@ async function fetchMediaFromUrl(url, mode = "auto") {
     }
 
     // 2) backups without any API
-    if (/instagram\.com/i.test(url)) {
-        const ig = await instagramMedia(url).catch(() => null);
-        if (ig?.buffer) {
-            if (mode !== "audio") return ig;
-            const mp3 = await transcodeToCleanMp3(ig.buffer);
-            if (mp3) return { buffer: mp3, isAudio: true };
-        }
-    }
     if (youtube && mode !== "audio") return ytdlpVideo(url);
 
     const tmpBase = path.join(os.tmpdir(), `rahul-yt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
@@ -1873,32 +1904,35 @@ async function fetchMediaFromUrl(url, mode = "auto") {
 async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     const key = `${remoteJid}:${url}`;
     const prev = autoDlDedupe.get(key) || 0;
-    if (!notifyOnFail && Date.now() - prev < 12000) return;
+    if (Date.now() - prev < 12000) return;
     if (autoDlDedupe.size > 1000) autoDlDedupe.clear();
     autoDlDedupe.set(key, Date.now());
     try {
         const youtube = /youtube\.com|youtu\.be/i.test(url);
+        const instagram = /instagram\.com/i.test(url);
         const media = await fetchMediaFromUrl(url, "auto");
         let sent = false;
         let audio = null;
         if (media?.buffer && !media.isAudio) {
             sent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
+        } else if (media?.buffer && media.isAudio) {
+            await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
+            sent = true;
         }
         if (youtube) audio = await tryFallbackAudioByWatchUrl(url);
-        if (!audio?.buffer && media?.buffer) audio = media.isAudio ? media : await audioFromVideo(media.buffer);
+        if (!audio?.buffer && media?.buffer && !media.isAudio && (instagram || youtube)) audio = await audioFromVideo(media.buffer);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
         if (!sent && notifyOnFail) {
-            await sock.sendMessage(remoteJid, { text: "⚠️ Could not fetch the media. Try a public link." }, { quoted: msg }).catch(() => {});
+            await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL failed. Instagram post must be public; private/login-only posts cannot be fetched." }, { quoted: msg }).catch(() => {});
         }
     } catch (err) {
         console.log("[AUTODL]", err?.stack || err?.message || err);
-        if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL could not retrieve this media. Make sure the post is public and try again." }, { quoted: msg }).catch(() => {});
+        if (notifyOnFail) await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL error. Check server logs and make sure the link is public." }, { quoted: msg }).catch(() => {});
     }
 }
-
 function extractYts2Items(payload) {
     if (!payload) return [];
     const root = Array.isArray(payload)
@@ -2286,7 +2320,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "menutheme", "autobgm", "autovoice",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice",
     "autostatusview", "alwaysonline", "autodl", "autoreact",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2343,7 +2377,7 @@ function isOwnerNumber(msg) {
 // these change the shared bot, so only the main owner can use them
 const ADMIN_COMMANDS = new Set([
     "setup",
-    "setprefix", "changecaption", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autodl", "autoreact",
     "autoping", "autoread", "autoupdate", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
@@ -2628,44 +2662,27 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 continue;
             }
 
-            const replyContext = unwrapMessageNode(msg.message)?.extendedTextMessage?.contextInfo;
-            const quotedStatus = unwrapMessageNode(replyContext?.quotedMessage || null);
-            const isReplyToStatus = replyContext?.remoteJid === "status@broadcast";
-            if (canUse && isReplyToStatus && quotedStatus && /^(send|sent|give)$/i.test(body.trim())) {
+            const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+            const isReplyToStatus = Boolean(quotedStatus) && (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" || Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
+            if (canUse && isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
                 try {
-                    const statusCaption = String(
-                        quotedStatus.videoMessage?.caption ||
-                        quotedStatus.imageMessage?.caption ||
-                        quotedStatus.documentMessage?.caption ||
-                        quotedStatus.extendedTextMessage?.text ||
-                        settings.statusCaption || ""
-                    ).trim();
                     if (quotedStatus.videoMessage) {
                         const stream = await downloadContentFromMessage(quotedStatus.videoMessage, "video");
                         const chunks = [];
                         for await (const chunk of stream) chunks.push(chunk);
                         const videoBuf = Buffer.concat(chunks);
-                        if (!videoBuf.length) throw new Error("Empty status video");
-                        await sendVideoSafe(sock, remoteJid, videoBuf, statusCaption ? { caption: statusCaption } : {}, { quoted: msg });
-                        const mp3Buf = await transcodeToCleanMp3(videoBuf);
-                        if (mp3Buf) {
-                            await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
-                            if (statusCaption) await sock.sendMessage(remoteJid, { text: `📝 ${statusCaption}` }, { quoted: msg });
-                        }
+                        const statusCaption = String(quotedStatus.videoMessage.caption || settings.statusCaption || "").trim();
+                        await sock.sendMessage(remoteJid, { video: videoBuf, ...(statusCaption ? { caption: statusCaption } : {}) }, { quoted: msg });
+                        const mp3Buf = await convertVideoToMp3(videoBuf);
+                        if (mp3Buf) await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
                     } else if (quotedStatus.imageMessage) {
                         const stream = await downloadContentFromMessage(quotedStatus.imageMessage, "image");
                         const chunks = [];
                         for await (const chunk of stream) chunks.push(chunk);
-                        const imageBuf = Buffer.concat(chunks);
-                        if (!imageBuf.length) throw new Error("Empty status image");
-                        await sock.sendMessage(remoteJid, { image: imageBuf, ...(statusCaption ? { caption: statusCaption } : {}) }, { quoted: msg });
-                    } else {
-                        await reply("❌ This status type is not supported. Reply to a photo or video status.");
+                        const statusCaption = String(quotedStatus.imageMessage.caption || settings.statusCaption || "").trim();
+                        await sock.sendMessage(remoteJid, { image: Buffer.concat(chunks), ...(statusCaption ? { caption: statusCaption } : {}) }, { quoted: msg });
                     }
-                } catch (err) {
-                    console.log("[STATUS SENDER]", err?.message || err);
-                    await reply("❌ Status download failed. Check the bot logs and try again.");
-                }
+                } catch {}
                 continue;
             }
 
@@ -2929,12 +2946,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "changecaption": {
-                    if (!isAdmin) return reply("❌ Owner only command.");
-                    if (!query) return reply(`Current status caption: ${settings.statusCaption || "(empty)"}\nUsage: ${dp()}changecaption Your caption\nClear: ${dp()}changecaption off`);
-                    settings.statusCaption = /^(off|clear|none)$/i.test(query.trim()) ? "" : query.trim();
+                    if (!query) return reply(`Usage: ${dp()}changecaption <caption>\nTo clear: ${dp()}changecaption clear`);
+                    settings.statusCaption = /^clear$/i.test(query) ? "" : query;
                     saveSettings(settings);
                     await gistQueue;
-                    await reply(`${storageStatus()}\n${settings.statusCaption ? "✅ Status caption saved." : "✅ Custom status caption cleared."}`);
+                    await reply(settings.statusCaption ? "✅ Status sender caption saved." : "✅ Status sender caption cleared.");
                     break;
                 }
                 case "setprefix": {
@@ -3313,14 +3329,14 @@ async function startBot() {
                 // sent once for every new deploy (and after "update now")
                 const commit = String(process.env.RENDER_GIT_COMMIT || "");
                 const asked = Date.now() - (settings.pendingUpdate || 0) < 30 * 60000;
-                if (asked || (commit && settings.lastCommit !== commit)) {
-                    settings.pendingUpdate = 0; settings.lastCommit = commit; saveSettings(settings);
-                    await sock.sendMessage(ownerJid, { text: `✅ *Update completed!*\n♻️ Bot restarted${commit ? `\n🔖 Version: ${commit.slice(0, 7)}` : ""}` }).catch(() => {});
-                }
-                if (claimStartupMessageSlot(ownerJid)) {
-                    const caption = [`🚀 *${CONFIG.BOT_NAME} IS ONLINE*`, `👑 Owner: ${CONFIG.OWNER_NAME}`, `🔹 Prefix: ${CONFIG.PREFIX}`, `⚙️ Mode: ${settings.mode.toUpperCase()}`].join("\n");
-                    try { await sock.sendMessage(ownerJid, { image: { url: CONFIG.STARTUP_IMAGE }, caption }); } catch { await sock.sendMessage(ownerJid, { text: caption }).catch(() => {}); }
-                    if (settings.buttons) await sendPollButtons(sock, ownerJid, menuButtons(1), `🚀 ${CONFIG.BOT_NAME} - Start Menu\n👇 Tap here`).catch(() => {});
+                const updateCompleted = Boolean(asked || (commit && settings.lastCommit !== commit));
+                if (updateCompleted) {
+                    settings.pendingUpdate = 0;
+                    if (commit) settings.lastCommit = commit;
+                    saveSettings(settings);
+                    await sock.sendMessage(ownerJid, { text: `✅ ${CONFIG.BOT_NAME} updated and online.\n🔖 ${BOT_RELEASE}` }).catch(() => {});
+                } else if (claimStartupMessageSlot(ownerJid)) {
+                    await sock.sendMessage(ownerJid, { text: `🚀 ${CONFIG.BOT_NAME} is online.\nPrefix: ${CONFIG.PREFIX} | Mode: ${String(settings.mode).toUpperCase()}` }).catch(() => {});
                 }
             }
             if (connection === "close") {
