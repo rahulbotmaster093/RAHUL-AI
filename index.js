@@ -2392,9 +2392,14 @@ async function sendSimple2Menu(sock, jid) {
     const commandList = listParts.slice(1).join("\n\n");
     await sock.sendMessage(jid, { text: "🤖 *RAHUL AI*" });
     try {
-        await sock.sendMessage(jid, { image: { url: SIMPLE2_MENU_IMAGE } });
+        const response = await fetch(SIMPLE2_MENU_IMAGE, { headers: { "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
+        if (!response.ok) throw new Error(`Image HTTP ${response.status}`);
+        const original = Buffer.from(await response.arrayBuffer());
+        const smallImage = await ffmpegConvert(original, "jpg", ["-vf", "scale=320:-2", "-frames:v", "1", "-q:v", "5"]);
+        if (!smallImage) throw new Error("Image resize failed");
+        await sock.sendMessage(jid, { image: smallImage });
     } catch (err) {
-        console.log("[MENUTHEME] Simple2 image send failed:", err?.message || err);
+        console.log("[MENUTHEME] Small image unavailable; skipped:", err?.message || err);
     }
     if (commandList) return sock.sendMessage(jid, { text: commandList });
 }
