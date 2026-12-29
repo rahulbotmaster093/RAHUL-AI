@@ -1896,7 +1896,10 @@ async function downloadImage(link) {
     }
 }
 
+let lastSayanError = "";
+
 async function sayanMedia(url, mode = "auto") {
+    lastSayanError = "";
     let clean = String(url).trim();
     try {
         const parsed = new URL(clean);
@@ -1981,8 +1984,9 @@ async function sayanMedia(url, mode = "auto") {
             if (audio) return audio;
         }
 
-        throw new Error("API response contained no downloadable video/audio URL");
+        throw new Error(`no media in response: ${body.slice(0, 200)}`);
     } catch (err) {
+        lastSayanError = String(err?.message || err).slice(0, 300);
         console.log("[SAYAN API]:", err?.stack || err?.message || err);
         return null;
     }
@@ -1998,12 +2002,13 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         if (media) return media;
     }
 
-    // Other platforms: OmegaTech API first.
-    if (mode === "audio") {
+    // AutoDL ("auto" mode) ani social links sathi OmegaTech vaparat nahi.
+    const useOmega = youtube && mode !== "auto";
+    if (useOmega && mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
         if (audio) return audio;
     }
-    const video = await omegaVideo(url).catch(() => null);
+    const video = useOmega ? await omegaVideo(url).catch(() => null) : null;
     if (video) {
         if (mode !== "audio") return video;
         const audio = await audioFromVideo(video.buffer);
@@ -2066,15 +2071,13 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
             await sock.sendMessage(remoteJid, { audio: media.buffer, mimetype: media.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
-        if (youtube && !audio?.buffer) audio = await tryFallbackAudioByWatchUrl(url);
+        if (youtube && !audio?.buffer) audio = await ytdlpM4a(url).catch(() => null);
         if (audio?.buffer) {
             await sock.sendMessage(remoteJid, { audio: audio.buffer, mimetype: audio.mimetype || "audio/mpeg", ptt: false }, { quoted: msg });
             sent = true;
         }
         if (!sent && notifyOnFail) {
-            const reason = instagram
-                ? "⚠️ Instagram media could not be fetched by the server. Check Railway logs for [SAYAN], [OMEGA] and [CMD]. Even a public post may be temporarily blocked by Instagram or unavailable to the downloader."
-                : "⚠️ AutoDL could not retrieve this media. Check the downloader logs and try a publicly accessible link.";
+            const reason = `⚠️ AutoDL could not retrieve this media.${lastSayanError ? `\nAPI error: ${lastSayanError}` : ""}`;
             await sock.sendMessage(remoteJid, { text: reason }, { quoted: msg }).catch(() => {});
         }
     } catch (err) {
