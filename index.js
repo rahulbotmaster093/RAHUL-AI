@@ -1187,11 +1187,22 @@ async function sendTableMenu(sock, jid, userName) {
         ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
     ];
+    try {
+        await sendRichTable(sock, jid, header, groups.map(([title, list]) => {
+            const rows = [[title, "CMD", "LIST"]];
+            for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
+            return rows;
+        }));
+        return true;
+    } catch {
+        return sendBoxMenu(sock, jid, userName);
+    }
+}
+
+async function sendRichTable(sock, jid, header, tables) {
     const submessages = [{ messageType: 2, messageText: header }];
     const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
-    for (const [title, list] of groups) {
-        const rows = [[title, "CMD", "LIST"]];
-        for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
+    for (const rows of tables) {
         submessages.push({ messageType: 4, tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) } });
         primitives.push({ rows: rows.map((cells, i) => ({ is_header: i === 0, cells })), __typename: "GenATableUXPrimitive" });
     }
@@ -1209,107 +1220,8 @@ async function sendTableMenu(sock, jid, userName) {
             },
         },
     };
-    try {
-        const message = proto.Message.fromObject(content);
-        await sock.relayMessage(jid, message, {});
-        return true;
-    } catch {
-        return sendBoxMenu(sock, jid, userName);
-    }
+    await sock.relayMessage(jid, proto.Message.fromObject(content), {});
 }
-
-function buildMenu() {
-    return [
-        banner(),
-        box("BOT INFO", [
-            `👑 Owner : ${CONFIG.OWNER_NAME}`,
-            ...(CONFIG.OWNER_NUMBER ? [`📱 Owner No : ${CONFIG.OWNER_NUMBER}`] : []),
-            `⏱ Uptime : ${formatUptime(Date.now() - startTime)}`,
-            `📶 Mode : ${settings.mode.toUpperCase()}`,
-            `🔤 Prefix : ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`,
-        ]),
-        box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
-        box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
-        box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
-        box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
-    ].join("\n\n");
-}
-
-function buildMenu2() {
-    const p = CONFIG.PREFIX;
-    const t = getActiveTheme();
-    const guide = (title, items) => box(title, items.map(([c, d]) => `${t.bullet} *${dp()}${c}* — _${d}_`));
-    return [
-        banner(),
-        guide("GENERAL", [
-            ["menu / menu2", "Command menus"], ["allcmd", "All commands list"],
-            ["alive", "Alive status + image"], ["repo / listcmd", "Repo link & command list"],
-            ["autoping on|off", "Changing ping styles"], ["autoread on|off", "Mark messages read"], ["menu3", "Tap to run menu"],
-            ["sticker / toimg", "Image and sticker"], ["weather / wiki / define", "Lookups"], ["remind / poll / groupinfo / afk", "Utilities"], ["menutable on|off", "Table menu"], ["menuimg default|multi", "Card images"],
-            ["update now / autoupdate on|off", "Updates"], ["clear", "Delete this chat"], ["settings", "Live ON/OFF toggles"],
-            ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
-            ["ping / ping2 / ping3 / stats / uptime / sysinfo / time", "Diagnostics"],
-            ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
-        ]),
-        guide("MEDIA & NEW TOOLS", [
-            ["play / ytplay / song / music <q>", "Audio/song download"], ["video <q>", "Video download"],
-            ["yts2 <q>", "YouTube search"], ["ytmp3 / ytmp4 / ymp4 <url>", "YT audio/video DL"],
-            ["fb <url>", "Facebook DL"], ["tourl", "Media -> URL"],
-            ["mp3", "Video -> MP3"], ["image / logo", "AI image & logo"],
-            ["tts / calc / qr / short / quote / dice / coin / fact / joke", "Extra utilities"],
-            ["base64 / hash / uuid / reverse / translate / password / bmi / age / emojimix", "Text & dev tools"],
-        ]),
-    ].join("\n\n");
-}
-
-// Menus hide the "." when NoPrefix is ON
-function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
-
-// ===================== SWIPE CARD (CAROUSEL) MENU =====================
-const MENU2_CARDS = [
-    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "list2", "alive", "status", "repo", "owner", "jid", "uptime"]],
-    ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "fb"]],
-    ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define"]],
-    ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
-    ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
-    ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
-    ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off"]],
-    ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
-    ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
-];
-
-function smallCaps(text) {
-    const map = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
-    return String(text).replace(/[a-z]/gi, (c) => map[c.toLowerCase().charCodeAt(0) - 97]);
-}
-
-function menu2CardText(title, list) {
-    return [
-        `┌───⬟ ${smallCaps(title)} ${smallCaps("command list")} ⬟───`,
-        "",
-        ...list.map((c) => `│ ⬡ ${dp()}${smallCaps(c)}`),
-        "",
-        `│ ${smallCaps("total commands list")} : ${list.length}`,
-        "└────────────────⬟",
-    ].join("\n");
-}
-
-function singleMenuCards() {
-    return MENU2_CARDS.map(([title, list]) => [title, title === "MAIN" ? [...list, "menutable", "menulist", "cat"] : list]);
-}
-
-// Card images: 5 links + 5 RAHUL AI images (stored in this file)
-const CDN = "https://sam-cdn.zone.id/files";
-const localImage = (n) => `embedded:${n}`; // image data is at the end of this file
-const CARD_IMAGES = [
-    `${CDN}/oTB4uXf5mw.jpg`, localImage(1),
-    `${CDN}/ISyLzgyCTB.jpg`, localImage(2),
-    `${CDN}/auK2ZZqdOB.jpg`, localImage(3),
-    `${CDN}/004V5RZw8w.jpg`, localImage(4),
-    `${CDN}/Qs4Mj8PgQf.jpg`, localImage(5),
-];
-const imageCache = new WeakMap();
 
 async function prepareImage(sock, source) {
     let cache = imageCache.get(sock);
@@ -1336,7 +1248,60 @@ async function cardImages(sock, count) {
         })));
 }
 
+// ===================== CARDS FOLLOW MENUTHEME =====================
+async function sendThemedCards(sock, jid, theme, title, cards) {
+    const toCommand = (id) => {
+        if (id.startsWith("toggle_")) {
+            const key = id.slice(7);
+            return `${dp()}${key} ${settings[key] ? "off" : "on"}`;
+        }
+        return `${dp()}${id.startsWith(CONFIG.PREFIX) ? id.slice(CONFIG.PREFIX.length) : id}`;
+    };
+    const head = String(title).replace(/\s*— swipe ➡️/, "");
+    const sections = cards.map((card) => {
+        const [first, ...rest] = card.text.split("\n");
+        const buttons = (card.buttons || []).map((b) => JSON.parse(b.buttonParamsJson));
+        return {
+            name: first.replace(/[┌─⬟]/g, "").trim(),
+            lines: rest.filter((l) => !l.startsWith("└")).map((l) => l.replace(/^│\s?/, "")).filter((l) => l.trim()),
+            buttons,
+            commands: buttons.map((b) => toCommand(b.id)),
+        };
+    });
+    const all = sections.flatMap((c) => c.buttons);
+    const info = [head, ...sections.map((c) => [`*${c.name}*`, ...c.lines].join("\n"))].join("\n\n");
+
+    if (theme === "button") {
+        if (info.length > 255) await sock.sendMessage(jid, { text: info });
+        const options = all.map((b) => ({ id: b.id, text: b.display_text }));
+        // a WhatsApp poll holds 12 options at most
+        for (let i = 0; i < options.length; i += 12) await sendPollButtons(sock, jid, options.slice(i, i + 12), info.length > 255 ? head : info);
+        return;
+    }
+    if (["list", "dashboard", "tap"].includes(theme)) {
+        const imageMessage = await prepareImage(sock, CONFIG.MENU_IMAGE);
+        const buttons = theme === "dashboard"
+            ? cards.flatMap((c) => c.buttons || [])
+            : [{ name: "single_select", buttonParamsJson: JSON.stringify({
+                title: "📂 Options",
+                sections: sections.filter((c) => c.buttons.length).map((c) => ({ title: c.name, rows: c.buttons.map((b) => ({ id: b.id, title: b.display_text })) })),
+            }) }];
+        return sendInteractive(sock, jid, imageMessage, info, buttons);
+    }
+    if (theme === "table") {
+        return sendRichTable(sock, jid, head, sections.map((c) => [[c.name], ...[...c.lines, ...c.commands].map((l) => [l])]));
+    }
+    const text = theme === "simple"
+        ? [banner(), head, ...sections.map((c) => box(c.name, [...c.lines, ...cmds(c.commands.map((x) => x.slice(dp().length)))]))]
+        : theme === "simple1"
+            ? [`🤖 *RAHUL AI*`, head, ...sections.map((c) => [`*╭─〔 ${boldSans(c.name)} 〕*`, ...c.lines.map((l) => `*│* ${l}`), ...c.commands.map((x, i) => `*│* \`${String(i + 1).padStart(2, "0")}\` ${x}`), "*╰───────────◆*"].join("\n"))]
+            : [head, ...sections.map((c) => [`┌──〔 ${c.name} 〕`, ...c.lines.map((l) => `│ ${l}`), ...c.commands.map((x) => `│ • ${x}`), "└──────────────◇"].join("\n"))];
+    return sock.sendMessage(jid, { text: text.join("\n\n") });
+}
+
 async function sendCarousel(sock, jid, title, cards, firstImage) {
+    const theme = currentMenuTheme();
+    if (theme !== "card") return sendThemedCards(sock, jid, theme, title, cards);
     const images = await cardImages(sock, cards.length);
     if (firstImage) images[0] = await prepareImage(sock, firstImage).catch(() => images[0]);
     const message = proto.Message.fromObject({
@@ -1661,7 +1626,7 @@ function menuTitle(page) {
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
-    if (settings.buttons) {
+    if (settings.buttons || currentMenuTheme() !== "card") {
         try { return await sendSettingsCards(sock, jid, changed); }
         catch (err) { console.log("[SETTINGS] Cards failed:", err?.message || err); }
     }
