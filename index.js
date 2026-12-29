@@ -1187,22 +1187,11 @@ async function sendTableMenu(sock, jid, userName) {
         ["CONNECT", ["pair", "connect", "rahulaiconnect=", "send", "sent", "give", "autovv", "autoupdate", "autoping", "autoread", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
         ["STATUS REPLY", ["send", "sent", "give", "autobgm", "autovoice", "autostatusview", "alwaysonline", "autoreact"]],
     ];
-    try {
-        await sendRichTable(sock, jid, header, groups.map(([title, list]) => {
-            const rows = [[title, "CMD", "LIST"]];
-            for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
-            return rows;
-        }));
-        return true;
-    } catch {
-        return sendBoxMenu(sock, jid, userName);
-    }
-}
-
-async function sendRichTable(sock, jid, header, tables) {
     const submessages = [{ messageType: 2, messageText: header }];
     const primitives = [{ text: header, __typename: "GenAIMarkdownTextUXPrimitive" }];
-    for (const rows of tables) {
+    for (const [title, list] of groups) {
+        const rows = [[title, "CMD", "LIST"]];
+        for (let i = 0; i < list.length; i += 3) rows.push([list[i], list[i + 1] || "menu", list[i + 2] || "alive"]);
         submessages.push({ messageType: 4, tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) } });
         primitives.push({ rows: rows.map((cells, i) => ({ is_header: i === 0, cells })), __typename: "GenATableUXPrimitive" });
     }
@@ -1215,12 +1204,18 @@ async function sendRichTable(sock, jid, header, tables) {
                     messageType: 1,
                     submessages,
                     unifiedResponse: { data },
-                    contextInfo: { forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" } },
+                    contextInfo: { isForwarded: true, forwardingScore: 1, forwardOrigin: 4, forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" } },
                 },
             },
         },
     };
-    await sock.relayMessage(jid, proto.Message.fromObject(content), {});
+    try {
+        const message = proto.Message.fromObject(content);
+        await sock.relayMessage(jid, message, {});
+        return true;
+    } catch {
+        return sendBoxMenu(sock, jid, userName);
+    }
 }
 
 function buildMenu() {
@@ -1341,60 +1336,7 @@ async function cardImages(sock, count) {
         })));
 }
 
-// ===================== CARDS FOLLOW MENUTHEME =====================
-async function sendThemedCards(sock, jid, theme, title, cards) {
-    const toCommand = (id) => {
-        if (id.startsWith("toggle_")) {
-            const key = id.slice(7);
-            return `${dp()}${key} ${settings[key] ? "off" : "on"}`;
-        }
-        return `${dp()}${id.startsWith(CONFIG.PREFIX) ? id.slice(CONFIG.PREFIX.length) : id}`;
-    };
-    const head = String(title).replace(/\s*— swipe ➡️/, "");
-    const sections = cards.map((card) => {
-        const [first, ...rest] = card.text.split("\n");
-        const buttons = (card.buttons || []).map((b) => JSON.parse(b.buttonParamsJson));
-        return {
-            name: first.replace(/[┌─⬟]/g, "").trim(),
-            lines: rest.filter((l) => !l.startsWith("└")).map((l) => l.replace(/^│\s?/, "")).filter((l) => l.trim()),
-            buttons,
-            commands: buttons.map((b) => toCommand(b.id)),
-        };
-    });
-    const all = sections.flatMap((c) => c.buttons);
-    const info = [head, ...sections.map((c) => [`*${c.name}*`, ...c.lines].join("\n"))].join("\n\n");
-
-    if (theme === "button") {
-        if (info.length > 255) await sock.sendMessage(jid, { text: info });
-        const options = all.map((b) => ({ id: b.id, text: b.display_text }));
-        // a WhatsApp poll holds 12 options at most
-        for (let i = 0; i < options.length; i += 12) await sendPollButtons(sock, jid, options.slice(i, i + 12), info.length > 255 ? head : info);
-        return;
-    }
-    if (["list", "dashboard", "tap"].includes(theme)) {
-        const imageMessage = await prepareImage(sock, CONFIG.MENU_IMAGE);
-        const buttons = theme === "dashboard"
-            ? cards.flatMap((c) => c.buttons || [])
-            : [{ name: "single_select", buttonParamsJson: JSON.stringify({
-                title: "📂 Options",
-                sections: sections.filter((c) => c.buttons.length).map((c) => ({ title: c.name, rows: c.buttons.map((b) => ({ id: b.id, title: b.display_text })) })),
-            }) }];
-        return sendInteractive(sock, jid, imageMessage, info, buttons);
-    }
-    if (theme === "table") {
-        return sendRichTable(sock, jid, head, sections.map((c) => [[c.name], ...[...c.lines, ...c.commands].map((l) => [l])]));
-    }
-    const text = theme === "simple"
-        ? [banner(), head, ...sections.map((c) => box(c.name, [...c.lines, ...cmds(c.commands.map((x) => x.slice(dp().length)))]))]
-        : theme === "simple1"
-            ? [`🤖 *RAHUL AI*`, head, ...sections.map((c) => [`*╭─〔 ${boldSans(c.name)} 〕*`, ...c.lines.map((l) => `*│* ${l}`), ...c.commands.map((x, i) => `*│* \`${String(i + 1).padStart(2, "0")}\` ${x}`), "*╰───────────◆*"].join("\n"))]
-            : [head, ...sections.map((c) => [`┌──〔 ${c.name} 〕`, ...c.lines.map((l) => `│ ${l}`), ...c.commands.map((x) => `│ • ${x}`), "└──────────────◇"].join("\n"))];
-    return sock.sendMessage(jid, { text: text.join("\n\n") });
-}
-
 async function sendCarousel(sock, jid, title, cards, firstImage) {
-    const theme = currentMenuTheme();
-    if (theme !== "card") return sendThemedCards(sock, jid, theme, title, cards);
     const images = await cardImages(sock, cards.length);
     if (firstImage) images[0] = await prepareImage(sock, firstImage).catch(() => images[0]);
     const message = proto.Message.fromObject({
@@ -1719,7 +1661,7 @@ function menuTitle(page) {
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
-    if (settings.buttons || currentMenuTheme() !== "card") {
+    if (settings.buttons) {
         try { return await sendSettingsCards(sock, jid, changed); }
         catch (err) { console.log("[SETTINGS] Cards failed:", err?.message || err); }
     }
@@ -3190,7 +3132,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "ping": {
                     const t0 = Date.now();
                     await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
-                    await sendPing(sock, remoteJid, Date.now() - t0, true);
+                    await sendPing(sock, remoteJid, Date.now() - t0, (args[0] || "").toLowerCase() === "card");
                     break;
                 }
                 case "ping2": {
