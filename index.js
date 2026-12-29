@@ -1997,9 +1997,24 @@ async function fetchMediaFromUrl(url, mode = "auto") {
 
     // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
     // Fail zali tar khalche june backup chaltat.
+    const instagram = /instagram\.com/i.test(url);
     if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com|youtube\.com\/shorts\//i.test(url)) {
         const media = await sayanMedia(url, mode);
         if (media) return media;
+
+        // Instagram's public API can return HTTP 500. Fall back to yt-dlp
+        // so one provider outage does not make AutoDL fail immediately.
+        if (instagram) {
+            const video = await ytdlpVideo(url).catch((err) => {
+                console.log("[INSTAGRAM][YTDLP]", err?.message || err);
+                return null;
+            });
+            if (video?.buffer) {
+                if (mode !== "audio") return video;
+                const audio = await audioFromVideo(video.buffer).catch(() => null);
+                if (audio) return { ...audio, isAudio: true };
+            }
+        }
     }
 
     // AutoDL ("auto" mode) ani social links sathi OmegaTech vaparat nahi.
