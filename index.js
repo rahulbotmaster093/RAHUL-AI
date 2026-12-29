@@ -62,12 +62,7 @@ const updater = (() => {
     }
 
     async function latestCommit(repo) {
-        const headers = { "User-Agent": "RAHUL-AI", Accept: "application/vnd.github+json" };
-        if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-        const res = await fetch(`https://api.github.com/repos/${repo}/commits/main`, { headers, signal: AbortSignal.timeout(20000) });
-        if (!res.ok) return latestFromFeed(repo);
-        const json = await res.json();
-        return { sha: String(json.sha || ""), message: String(json.commit?.message || "").split("\n")[0], date: Date.parse(json.commit?.committer?.date || "") || 0 };
+        return latestFromFeed(repo);
     }
 
     async function updateStatus(repo) {
@@ -108,7 +103,9 @@ const updater = (() => {
 
 // ===================== CONFIG (RAHUL AI) =====================
 console.log(`[FFMPEG] binary: ${FFMPEG_BIN}`);
+const DATA_DIR = path.resolve(String(process.env.RAHUL_DATA_DIR || path.join(process.cwd(), "data")).trim());
 const CONFIG = {
+    DATA_DIR,
     BOT_NAME: "RAHUL AI",
     OWNER_NAME: "RAHUL MASTER",
     OWNER_NUMBER: "",
@@ -126,12 +123,32 @@ const CONFIG = {
     PORT: Number(process.env.PORT || 8000),
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
-    SETTINGS_FILE: path.join(os.tmpdir(), "rahul-ai-settings.json"),
+    SETTINGS_FILE: path.join(DATA_DIR, "rahul-ai-settings.json"),
     STARTUP_LOCK_FILE: path.join(os.tmpdir(), "rahul-ai-startup-once.lock"),
     STARTUP_TTL_MS: Number(process.env.STARTUP_TTL_MS || 10 * 60 * 1000),
-    AUTH_DIR: path.join(os.tmpdir(), "rahul-ai-auth"),
-    EXTRA_SESSIONS_DIR: path.join(os.tmpdir(), "rahul-ai-sessions"),
+    AUTH_DIR: path.join(DATA_DIR, "rahul-ai-auth"),
+    EXTRA_SESSIONS_DIR: path.join(DATA_DIR, "rahul-ai-sessions"),
 };
+
+try {
+    fs.mkdirSync(CONFIG.DATA_DIR, { recursive: true });
+} catch (err) {
+    console.log("[STORAGE] Data directory unavailable:", err?.message || err);
+}
+
+function migrateLegacyDirectory(oldPath, newPath) {
+    try {
+        if (oldPath !== newPath && fs.existsSync(oldPath) && !fs.existsSync(newPath)) {
+            fs.mkdirSync(path.dirname(newPath), { recursive: true });
+            fs.cpSync(oldPath, newPath, { recursive: true });
+        }
+    } catch (err) {
+        console.log("[STORAGE] Legacy directory migration skipped:", err?.message || err);
+    }
+}
+
+migrateLegacyDirectory(path.join(os.tmpdir(), "rahul-ai-auth"), CONFIG.AUTH_DIR);
+migrateLegacyDirectory(path.join(os.tmpdir(), "rahul-ai-sessions"), CONFIG.EXTRA_SESSIONS_DIR);
 
 const DEFAULT_SETTINGS = {
     autostatusview: true,
@@ -219,8 +236,21 @@ function normalizeAlwaysOnline(value) {
     return /^(?:1|true|on|yes|enabled)$/i.test(String(value ?? "").trim());
 }
 
+function normalizePrefix(value) {
+    for (const candidate of [value, DEFAULT_SETTINGS.prefix, "."]) {
+        const prefix = String(candidate ?? "").trim();
+        if (/^[^\p{L}\p{N}\s]{1,5}$/u.test(prefix)) return prefix;
+    }
+    return ".";
+}
+
 function loadSettings() {
     try {
+        const oldSettingsFile = path.join(os.tmpdir(), "rahul-ai-settings.json");
+        if (!fs.existsSync(CONFIG.SETTINGS_FILE) && oldSettingsFile !== CONFIG.SETTINGS_FILE && fs.existsSync(oldSettingsFile)) {
+            fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
+            fs.copyFileSync(oldSettingsFile, CONFIG.SETTINGS_FILE);
+        }
         if (fs.existsSync(CONFIG.SETTINGS_FILE)) {
             const parsed = JSON.parse(fs.readFileSync(CONFIG.SETTINGS_FILE, "utf8"));
             return { ...DEFAULT_SETTINGS, ...parsed };
@@ -231,75 +261,15 @@ function loadSettings() {
 
 function saveSettings(nextSettings) {
     try {
+        fs.mkdirSync(path.dirname(CONFIG.SETTINGS_FILE), { recursive: true });
         fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(nextSettings, null, 2));
-    } catch {}
-    backupSettings();
-}
-
-// Render deletes local files on restart, so settings are also kept in a secret GitHub Gist
-const GIST_FILE = "rahul-ai-settings.json";
-let gistId = "";
-let gistReady = false;
-let gistError = "";
-let gistQueue = Promise.resolve();
-
-async function gistApi(url, method = "GET", body) {
-    const res = await fetch(`https://api.github.com${url}`, {
-        method,
-        headers: { "User-Agent": "RAHUL-AI", Accept: "application/vnd.github+json", Authorization: `Bearer ${String(process.env.GITHUB_TOKEN).trim()}` },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error(`Gist HTTP ${res.status}`);
-    return res.json();
-}
-
-async function restoreSettings() {
-    if (!process.env.GITHUB_TOKEN) return console.log("[SETTINGS] GITHUB_TOKEN not set: settings reset on restart.");
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-            let found;
-            for (let page = 1; page <= 5 && !found; page += 1) {
-                const list = await gistApi(`/gists?per_page=100&page=${page}`);
-                found = list.find((g) => g.files?.[GIST_FILE]);
-                if (list.length < 100) break;
-            }
-            if (found) {
-                const file = (await gistApi(`/gists/${found.id}`)).files[GIST_FILE];
-                Object.assign(settings, JSON.parse(file.content));
-                settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
-                gistId = found.id;
-                syncConfigFromSettings();
-                try { fs.writeFileSync(CONFIG.SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {}
-            }
-            gistReady = true;
-            gistError = "";
-            return console.log(`[SETTINGS] ${found ? "Restored" : "No backup yet"}.`);
-        } catch (err) {
-            gistError = err?.message || String(err);
-            console.log("[SETTINGS] Restore failed:", gistError);
-            await new Promise((r) => setTimeout(r, 2000));
-        }
+    } catch (err) {
+        console.log("[SETTINGS] Save failed:", err?.message || err);
     }
-    // try again later, so one network error does not stop saving
-    setTimeout(restoreSettings, 60000).unref();
 }
 
 function storageStatus() {
-    if (!process.env.GITHUB_TOKEN) return "❌ NOT permanent: add GITHUB_TOKEN in Render → Environment";
-    if (!gistReady || gistError) return `❌ NOT permanent: ${gistError || "backup not ready"} (the token needs "gist" permission)`;
-    return "✅ Saved permanently (stays after restart and update)";
-}
-
-function backupSettings() {
-    // never overwrite a backup that could not be read
-    if (!gistReady) return;
-    gistQueue = gistQueue.then(async () => {
-        const files = { [GIST_FILE]: { content: JSON.stringify(settings, null, 2) } };
-        if (gistId) await gistApi(`/gists/${gistId}`, "PATCH", { files });
-        else gistId = (await gistApi("/gists", "POST", { description: "RAHUL AI settings", public: false, files })).id;
-        gistError = "";
-    }).catch((err) => { gistError = err?.message || String(err); console.log("[SETTINGS] Backup failed:", gistError); });
+    return "✅ Settings saved locally.";
 }
 
 // values from Render -> Environment (used when nothing is saved yet)
@@ -312,13 +282,15 @@ if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 
 let settings = loadSettings();
 settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
+settings.prefix = normalizePrefix(settings.prefix);
 // Replace old default image URLs that are still saved in the settings file
 const OLD_IMAGE_IDS = ["9bbEXsGeGi", "JrOBWN6WS4", "temp-1797953937430-n9m5f7"];
 for (const key of ["menuImage", "aliveImage"]) {
     if (OLD_IMAGE_IDS.some((id) => String(settings[key] || "").includes(id))) settings[key] = DEFAULT_SETTINGS[key];
 }
 function syncConfigFromSettings() {
-    if (settings.prefix) CONFIG.PREFIX = String(settings.prefix);
+    settings.prefix = normalizePrefix(settings.prefix);
+    CONFIG.PREFIX = settings.prefix;
     if (settings.botName) CONFIG.BOT_NAME = String(settings.botName);
     if (settings.ownerName) CONFIG.OWNER_NAME = String(settings.ownerName);
     if (typeof settings.ownerNumber === "string") CONFIG.OWNER_NUMBER = settings.ownerNumber.trim();
@@ -2615,7 +2587,6 @@ async function runSetup(sock, jid, msg, query) {
     Object.assign(settings, changes);
     syncConfigFromSettings();
     saveSettings(settings);
-    await gistQueue;
 
     const storage = storageStatus();
 
@@ -3029,16 +3000,20 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!query) return reply(`Usage: ${dp()}changecaption <caption>\nTo clear: ${dp()}changecaption clear`);
                     settings.statusCaption = /^clear$/i.test(query) ? "" : query;
                     saveSettings(settings);
-                    await gistQueue;
-                    await reply(settings.statusCaption ? "✅ Status sender caption saved." : "✅ Status sender caption cleared.");
+                                    await reply(settings.statusCaption ? "✅ Status sender caption saved." : "✅ Status sender caption cleared.");
                     break;
                 }
                 case "setprefix": {
                     const nextPrefix = (args[0] || "").trim();
-                    if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol>\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
+                    if (/^false$/i.test(nextPrefix)) {
+                        settings.noprefix = true;
+                        saveSettings(settings);
+                        await reply(`${storageStatus()}\n✅ No-prefix mode is ON. Saved prefix \`${CONFIG.PREFIX}\` is unchanged. Use \`setprefix <symbol>\` to change it.`);
+                        break;
+                    }
+                    if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol> | setprefix false\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
                     CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
-                    await gistQueue;
-                    await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: noprefix on`);
+                    await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: setprefix false`);
                     break;
                 }
                 case "noprefix": {
@@ -3433,8 +3408,7 @@ async function startBot() {
                 if (!isConnected || !activeSock?.user?.id) return false;
                 const sent = Array.isArray(settings.updateNotified) ? settings.updateNotified : [];
                 if (sent.includes(info.key)) return true;
-                // without GITHUB_TOKEN nothing is remembered, so only fresh commits are announced
-                if (info.deployed && !process.env.GITHUB_TOKEN && Date.now() - info.date > 30 * 60 * 1000) return true;
+                if (info.deployed && Date.now() - info.date > 30 * 60 * 1000) return true;
                 await sendUpdateCards(activeSock, normalizeJid(activeSock.user.id), info, info.deployed ? "updated" : "new");
                 settings.updateNotified = [...sent, info.key].slice(-20);
                 saveSettings(settings);
@@ -3456,7 +3430,7 @@ function shutdown() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     for (const { sock, reconnectTimer: t } of extraSockets.values()) { if (t) clearTimeout(t); try { sock.ws?.close(); } catch {} }
     try { activeSock?.ws?.close(); } catch {}
-    Promise.race([gistQueue, new Promise((r) => setTimeout(r, 5000))]).finally(() => setTimeout(() => process.exit(0), 500));
+    setTimeout(() => process.exit(0), 500);
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
@@ -3464,7 +3438,7 @@ process.once("SIGINT", shutdown);
 startHealthServer();
 printLedBanner(0, "BOOTING");
 getYtdlp(); // prepared in the background, so the first song is quick
-restoreSettings().finally(startBot);
+startBot();
 
 // ===================== RAHUL AI CARD IMAGES (do not edit) =====================
 function embeddedImage(n) {
