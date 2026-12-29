@@ -1796,49 +1796,62 @@ async function downloadRealVideo(link) {
 }
 
 async function instagramMedia(url) {
+    // Normalize Instagram post/reel URLs and discard tracking parameters.
     let clean;
     try {
         const parsed = new URL(String(url).trim());
         const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
         if (host !== "instagram.com" && !host.endsWith(".instagram.com")) return null;
         const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
-        if (!match) return null;
+        if (!match) throw new Error("Unsupported Instagram URL; expected /p/, /reel/ or /tv/ post URL");
         clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
-    } catch { return null; }
+    } catch (err) {
+        console.log("[INSTA] invalid URL:", err?.message || err);
+        return null;
+    }
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-ig-"));
     try {
-        // Use an extension template: Instagram may return mp4, webm, or another valid container.
         const output = path.join(dir, "media.%(ext)s");
-        const args = [
-            "--no-playlist", "--no-warnings", "--no-progress", "--retries", "3",
-            "--fragment-retries", "3", "--extractor-retries", "3", "--socket-timeout", "20",
-            "--force-ipv4", "--max-filesize", "90M", "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
-            "--merge-output-format", "mp4", "-o", output, "--", clean,
+        // Try a single-file MP4 first (does not require a merge), then allow
+        // separate best video/audio streams if ffmpeg is available on the host.
+        const attempts = [
+            ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
+             "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
+             "--force-ipv4", "--max-filesize", "90M", "-f", "best[ext=mp4]/best",
+             "-o", output, "--", clean],
+            ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
+             "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
+             "--force-ipv4", "--max-filesize", "90M", "-f", "bestvideo*+bestaudio/best",
+             "--merge-output-format", "mp4", "-o", output, "--", clean],
         ];
-        const ok = await runCmd("yt-dlp", args, 120000);
-        if (ok) {
+        for (let i = 0; i < attempts.length; i++) {
+            const ok = await runCmd("yt-dlp", attempts[i], 150000);
+            if (!ok) {
+                console.log(`[INSTA] yt-dlp attempt ${i + 1} failed; trying next format/source`);
+                continue;
+            }
             for (const name of fs.readdirSync(dir)) {
                 if (!/^media\.(mp4|m4v|webm|mkv|mov)$/i.test(name)) continue;
                 const file = path.join(dir, name);
                 const stat = fs.statSync(file);
-                if (!stat.isFile() || stat.size < 16000 || stat.size > 90 * 1024 * 1024) continue;
+                if (!stat.isFile() || stat.size < 4096 || stat.size > 90 * 1024 * 1024) continue;
                 const buffer = fs.readFileSync(file);
                 if (hasVideoTrack(buffer)) return { buffer, isAudio: false };
             }
         }
-        console.log("[INSTA] yt-dlp did not return a valid public video. Check login/rate-limit restrictions.");
+        console.log("[INSTA] yt-dlp returned no valid video. Instagram may be blocking this server or the post may not be accessible without login.");
     } catch (err) {
-        console.log("[INSTA] yt-dlp:", err?.message || err);
+        console.log("[INSTA] yt-dlp:", err?.stack || err?.message || err);
     } finally {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
     }
 
-    // Public embed fallback. Instagram may block this when login is required.
+    // Public embed fallback. This cannot access private/login-restricted posts.
     try {
         const res = await fetch(`${clean}embed/`, {
-            headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" },
-            signal: AbortSignal.timeout(20000),
+            headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", Accept: "text/html" },
+            signal: AbortSignal.timeout(25000),
         });
         if (!res.ok) throw new Error(`embed HTTP ${res.status}`);
         const html = await res.text();
@@ -1848,23 +1861,50 @@ async function instagramMedia(url) {
             const video = await downloadRealVideo(videoUrl);
             if (video) return video;
         }
-    } catch (err) { console.log("[INSTA] embed:", err?.message || err); }
+        console.log("[INSTA] embed page did not expose a downloadable video URL");
+    } catch (err) {
+        console.log("[INSTA] embed:", err?.message || err);
+    }
     return null;
 }
+
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
+    const instagram = /instagram\.com/i.test(url);
 
-    // Instagram URLs need their own resolver first; generic API responses often contain page URLs, not media bytes.
-    if (/instagram\.com/i.test(url)) {
-        const ig = await instagramMedia(url).catch((err) => { console.log("[INSTA]", err?.message || err); return null; });
+    // Instagram: try the configured resolver first, then the local yt-dlp/embed fallback.
+    // A public post can still fail when Instagram rate-limits or requires a logged-in session.
+    if (instagram) {
+        const apiVideo = await omegaVideo(url).catch((err) => {
+            console.log("[INSTA][OMEGA VIDEO]", err?.message || err);
+            return null;
+        });
+        if (apiVideo?.buffer && mode !== "audio") return apiVideo;
+        if (apiVideo?.buffer && mode === "audio") {
+            const extracted = await audioFromVideo(apiVideo.buffer).catch(() => null);
+            if (extracted?.buffer) return { ...extracted, isAudio: true };
+        }
+
+        const ig = await instagramMedia(url).catch((err) => {
+            console.log("[INSTA][YTDLP]", err?.message || err);
+            return null;
+        });
         if (ig?.buffer) {
             if (mode !== "audio") return ig;
-            const mp3 = await transcodeToCleanMp3(ig.buffer);
+            const mp3 = await transcodeToCleanMp3(ig.buffer).catch(() => null);
             if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
         }
+
+        // Some resolver APIs expose an audio-only URL even when video extraction fails.
+        const apiAudio = await omegaAudio(url).catch((err) => {
+            console.log("[INSTA][OMEGA AUDIO]", err?.message || err);
+            return null;
+        });
+        if (apiAudio?.buffer && (mode === "audio" || mode === "auto")) return apiAudio;
+        return null;
     }
 
-    // 1) OmegaTech API
+    // Other platforms: OmegaTech API first.
     if (mode === "audio") {
         const audio = await omegaAudio(url).catch(() => null);
         if (audio) return audio;
@@ -1926,7 +1966,10 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
             sent = true;
         }
         if (!sent && notifyOnFail) {
-            await sock.sendMessage(remoteJid, { text: "⚠️ AutoDL failed. Instagram post must be public; private/login-only posts cannot be fetched." }, { quoted: msg }).catch(() => {});
+            const reason = instagram
+                ? "⚠️ Instagram media could not be fetched by the server. Check Railway logs for [INSTA], [OMEGA] and [CMD]. Even a public post may be temporarily blocked by Instagram or unavailable to the downloader."
+                : "⚠️ AutoDL could not retrieve this media. Check the downloader logs and try a publicly accessible link.";
+            await sock.sendMessage(remoteJid, { text: reason }, { quoted: msg }).catch(() => {});
         }
     } catch (err) {
         console.log("[AUTODL]", err?.stack || err?.message || err);
