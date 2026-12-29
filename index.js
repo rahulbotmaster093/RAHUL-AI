@@ -1713,20 +1713,30 @@ function youtubeWatchUrl(url) {
     return id && /youtube\.com|youtu\.be/i.test(url) ? `https://www.youtube.com/watch?v=${id}` : url;
 }
 
-// OmegaTech cha YouTube endpoint: audio asleli ek MP4 deto
+// YouTube backup: OmegaTech che 3 vegle endpoints, ek fail zala tar pudhcha
 async function omegaYouTube(url) {
-    try {
-        const res = await fetch(`${CONFIG.OMEGA_API_URL}/YouTube?action=download&url=${encodeURIComponent(youtubeWatchUrl(url))}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json())?.data;
-        if (!data?.url) throw new Error("no direct link");
-        const buf = await omegaDownload(data.url);
-        if (!buf || !hasVideoTrack(buf)) throw new Error("media download failed");
-        return { buffer: buf, isAudio: false };
-    } catch (err) {
-        console.log("[OMEGA-YT]", err?.message || err);
-        return null;
+    const q = encodeURIComponent(youtubeWatchUrl(url));
+    const errors = [];
+    for (const route of [`YouTube?action=download&url=${q}`, `yt-dl?url=${q}`, `Yt-mate?url=${q}`]) {
+        const name = route.split("?")[0];
+        try {
+            const res = await fetch(`${CONFIG.OMEGA_API_URL}/${route}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const links = collectSayanLinks(await res.json()).video;
+            if (!links.length) throw new Error("no link");
+            for (const link of links.slice(0, 3)) {
+                const buf = await omegaDownload(link);
+                // fakt sound asleli video ghya
+                if (buf && hasVideoTrack(buf) && (buf[0] === 0x1a || buf.includes("soun"))) return { buffer: buf, isAudio: false };
+            }
+            throw new Error("file download failed");
+        } catch (err) {
+            errors.push(`${name}: ${err?.message || err}`);
+            console.log("[OMEGA-YT]", name, err?.message || err);
+        }
     }
+    lastSayanError = errors.join(" | ");
+    return null;
 }
 
 async function omegaRequest(url) {
@@ -1824,7 +1834,10 @@ function ytdlpVideo(url) {
 async function downloadYtVideo(url) {
     const file = path.join(os.tmpdir(), `rahul-vid-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.mp4`);
     // format 18 = ready 360p MP4, merge lagat nahi
-    const ok = await runCmd("yt-dlp", ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url], 90000);
+    const args = ["--no-playlist", "--no-warnings", "-N", "4", "--max-filesize", "90M", "-f", "18/b[ext=mp4][height<=480]/bv*[vcodec^=avc1][height<=480]+ba[ext=m4a]/b", "--merge-output-format", "mp4", "-o", file, url];
+    let ok = await runCmd("yt-dlp", args, 90000);
+    // YouTube ne block kela tar vegla player client try kara
+    if (!ok) ok = await runCmd("yt-dlp", ["--extractor-args", "youtube:player_client=android_vr,tv,web_safari", ...args], 90000);
     let buf = null;
     if (ok) { try { buf = fs.readFileSync(file); } catch {} }
     try { fs.unlinkSync(file); } catch {}
@@ -2036,10 +2049,11 @@ async function sayanMedia(url, mode = "auto") {
 
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
+    lastSayanError = "";
 
     // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
     // Fail zali tar khalche june backup chaltat.
-    if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com|youtube\.com\/shorts\//i.test(url)) {
+    if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com/i.test(url)) {
         const media = await sayanMedia(url, mode);
         if (media) return media;
     }
