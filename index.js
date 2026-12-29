@@ -1717,11 +1717,12 @@ function youtubeWatchUrl(url) {
 async function omegaYouTube(url) {
     const q = encodeURIComponent(youtubeWatchUrl(url));
     const errors = [];
-    for (const route of [`YouTube?action=download&url=${q}`, `yt-dl?url=${q}`, `Yt-mate?url=${q}`]) {
-        const name = route.split("?")[0];
+    for (const route of [`yt-dl?action=download&url=${q}&quality=360p&format=mp4`, `YouTube?action=download&url=${q}`, `all?action=resolve&url=${q}&engine=freeapi`, `all?action=resolve&url=${q}&engine=ytdownloader`, `Yt-mate?action=download&url=${q}`]) {
+        const name = route.split("?")[0] + (route.match(/engine=(\w+)/)?.[1] ? `-${route.match(/engine=(\w+)/)[1]}` : "");
         try {
             const res = await fetch(`${CONFIG.OMEGA_API_URL}/${route}`, { headers: { Accept: "application/json", "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(30000) });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            // API kay chukle te sangte, mhanun thoda message pan dakhva
+            if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).replace(/\s+/g, " ").slice(0, 100)}`);
             const links = collectSayanLinks(await res.json()).video;
             if (!links.length) throw new Error("no link");
             for (const link of links.slice(0, 3)) {
