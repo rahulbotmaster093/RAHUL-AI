@@ -1206,21 +1206,51 @@ async function sendRichTable(sock, jid, header, tables) {
         submessages.push({ messageType: 4, tableMetadata: { title: "", rows: rows.map((items, i) => ({ items, isHeading: i === 0 })) } });
         primitives.push({ rows: rows.map((cells, i) => ({ is_header: i === 0, cells })), __typename: "GenATableUXPrimitive" });
     }
-    const data = Buffer.from(JSON.stringify({ response_id: crypto.randomUUID(), sections: primitives.map((primitive) => ({ view_model: { primitive, __typename: "GenAISingleLayoutViewModel" } })) }));
+    const responseId = crypto.randomUUID();
+    const data = Buffer.from(JSON.stringify({ response_id: responseId, sections: primitives.map((primitive) => ({ __typename: "GenAIUnifiedResponseSection", view_model: { primitive, __typename: "GenAISingleLayoutViewModel" } })) }));
     const content = {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, botMetadata: { botResponseId: responseId } },
         botForwardedMessage: {
             message: {
                 richResponseMessage: {
                     messageType: 1,
                     submessages,
                     unifiedResponse: { data },
-                    contextInfo: { isForwarded: true, forwardingScore: 1, forwardOrigin: 4, forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" } },
+                    contextInfo: {
+                        isForwarded: true,
+                        forwardingScore: 1,
+                        forwardOrigin: 4,
+                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                        botMessageSharingInfo: { botEntryPointOrigin: 31, forwardScore: 1 },
+                    },
                 },
             },
         },
     };
-    await sock.relayMessage(jid, proto.Message.fromObject(content), {});
+    // Send the rich card once, then immediately sync it with a type-14 edit of the same message.
+    // WhatsApp renders the tables directly from that edit instead of showing a "Download" button.
+    const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
+    await sock.relayMessage(jid, proto.Message.fromObject(content), { messageId });
+    const sendSyncEdit = async () => {
+        const edit = proto.Message.fromObject({
+            botForwardedMessage: {
+                message: {
+                    protocolMessage: {
+                        key: { remoteJid: jid, fromMe: true, id: messageId },
+                        type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+                        timestampMs: Date.now(),
+                        editedMessage: content,
+                    },
+                },
+            },
+        });
+        await sock.relayMessage(jid, edit, { messageId: crypto.randomBytes(10).toString("hex").toUpperCase() });
+    };
+    await sendSyncEdit().catch(() => {});
+    for (const delayMs of [1500, 3500]) {
+        const timer = setTimeout(() => sendSyncEdit().catch(() => {}), delayMs);
+        if (typeof timer.unref === "function") timer.unref();
+    }
 }
 
 function buildMenu() {
