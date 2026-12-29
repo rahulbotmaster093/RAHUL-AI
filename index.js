@@ -1790,8 +1790,7 @@ async function downloadYtVideo(url) {
 }
 
 // ===================== INSTAGRAM AUTODL (SAYAN API ONLY) =====================
-// Instagram uses only the requested Sayan endpoint. Other platform APIs below
-// remain unchanged.
+// Social links Sayan endpoint vaprtat; OmegaTech ani yt-dlp backup aahet.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
@@ -1799,7 +1798,7 @@ function hasVideoTrack(buf) {
 }
 
 function collectSayanLinks(payload) {
-    const found = { video: [], audio: [] };
+    const found = { video: [], audio: [], image: [] };
     const seen = new Set();
 
     const add = (raw, context = "") => {
@@ -1813,9 +1812,10 @@ function collectSayanLinks(payload) {
             const lowerLink = link.toLowerCase();
             const isImageFile = /\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.test(lowerLink);
             const isThumbnail = /(thumbnail|thumb|avatar|profile|cover|poster|preview)/i.test(lowerContext);
-            if (isImageFile || isThumbnail) continue;
+            if (isThumbnail) continue;
 
             seen.add(link);
+            if (isImageFile) { found.image.push(link); continue; }
             const audioHint = /(audio|mp3|music|sound|m4a|aac|ogg)/i.test(lowerContext) ||
                 /\.(mp3|m4a|aac|ogg|wav|flac)(?:[?#]|$)/i.test(lowerLink);
             if (audioHint) found.audio.push(link);
@@ -1880,24 +1880,32 @@ async function downloadSayanMedia(link, kind = "video") {
         const mp3 = await transcodeToCleanMp3(buffer).catch(() => null);
         return mp3 ? { buffer: mp3, mimetype: "audio/mpeg", isAudio: true } : null;
     } catch (err) {
-        console.log(`[INSTA][SAYAN MEDIA] ${kind}:`, err?.message || err);
+        console.log(`[SAYAN MEDIA] ${kind}:`, err?.message || err);
         return null;
     }
 }
 
-async function sayanInstagramMedia(url, mode = "auto") {
-    let clean;
+async function downloadImage(link) {
     try {
-        const parsed = new URL(String(url).trim());
-        const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-        if (host !== "instagram.com" && !host.endsWith(".instagram.com")) {
-            throw new Error("Not an Instagram URL");
+        const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(30000) });
+        if (!res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) return null;
+        const buffer = Buffer.from(await res.arrayBuffer());
+        return buffer.length > 4096 && buffer.length <= 16 * 1024 * 1024 ? buffer : null;
+    } catch {
+        return null;
+    }
+}
+
+async function sayanMedia(url, mode = "auto") {
+    let clean = String(url).trim();
+    try {
+        const parsed = new URL(clean);
+        if (/(^|\.)instagram\.com$/i.test(parsed.hostname)) {
+            // post/reel links madhun tracking query kadha; share links tasech pathva
+            const match = parsed.pathname.match(/^\/(?:[\w.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+            if (match && !parsed.pathname.startsWith("/share/")) clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
         }
-        const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
-        if (!match) throw new Error("Unsupported Instagram post/reel URL");
-        clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
-    } catch (err) {
-        console.log("[INSTA][SAYAN] invalid URL:", err?.message || err);
+    } catch {
         return null;
     }
 
@@ -1957,6 +1965,16 @@ async function sayanInstagramMedia(url, mode = "auto") {
             if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
         }
 
+        // Photo post: video nasel tar photo pathva
+        if (mode === "auto" && !links.video.length) {
+            const images = [];
+            for (const link of links.image.slice(0, 10)) {
+                const image = await downloadImage(link);
+                if (image) images.push(image);
+            }
+            if (images.length) return { buffer: images[0], images, isImage: true };
+        }
+
         // Some API responses provide audio only.
         for (const link of links.audio.slice(0, 4)) {
             const audio = await downloadSayanMedia(link, "audio");
@@ -1965,27 +1983,19 @@ async function sayanInstagramMedia(url, mode = "auto") {
 
         throw new Error("API response contained no downloadable video/audio URL");
     } catch (err) {
-        console.log("[INSTA][SAYAN API]:", err?.stack || err?.message || err);
+        console.log("[SAYAN API]:", err?.stack || err?.message || err);
         return null;
     }
 }
 
 async function fetchMediaFromUrl(url, mode = "auto") {
     const youtube = /youtube\.com|youtu\.be/i.test(url);
-    const instagram = /instagram\.com/i.test(url);
-    if (instagram) {
-        try {
-            const parsed = new URL(String(url).trim());
-            const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
-            if (!match) return null;
-            url = `https://www.instagram.com/${match[1]}/${match[2]}/`;
-        } catch { return null; }
-    }
 
-    // Instagram: use only the requested Sayan API. No other Instagram API or
-    // yt-dlp/embed fallback is called. Other platforms keep their existing APIs.
-    if (instagram) {
-        return sayanInstagramMedia(url, mode);
+    // Insta, FB, TikTok, X ani YouTube Shorts: navin Sayan API pahile.
+    // Fail zali tar khalche june backup chaltat.
+    if (/instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|twitter\.com|\/\/(www\.)?x\.com|youtube\.com\/shorts\//i.test(url)) {
+        const media = await sayanMedia(url, mode);
+        if (media) return media;
     }
 
     // Other platforms: OmegaTech API first.
@@ -2037,7 +2047,12 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
         const media = await fetchMediaFromUrl(url, "auto");
         let sent = false;
         let audio = null;
-        if (media?.buffer && !media.isAudio) {
+        if (media?.isImage) {
+            for (const image of media.images) {
+                await sock.sendMessage(remoteJid, { image }, { quoted: msg });
+                sent = true;
+            }
+        } else if (media?.buffer && !media.isAudio) {
             const videoSent = await sendVideoSafe(sock, remoteJid, media.buffer, {}, { quoted: msg });
             sent = Boolean(videoSent);
             // Extract audio from the downloaded video, not from the original Instagram page.
@@ -2058,7 +2073,7 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
         }
         if (!sent && notifyOnFail) {
             const reason = instagram
-                ? "⚠️ Instagram media could not be fetched by the server. Check Railway logs for [INSTA], [OMEGA] and [CMD]. Even a public post may be temporarily blocked by Instagram or unavailable to the downloader."
+                ? "⚠️ Instagram media could not be fetched by the server. Check Railway logs for [SAYAN], [OMEGA] and [CMD]. Even a public post may be temporarily blocked by Instagram or unavailable to the downloader."
                 : "⚠️ AutoDL could not retrieve this media. Check the downloader logs and try a publicly accessible link.";
             await sock.sendMessage(remoteJid, { text: reason }, { quoted: msg }).catch(() => {});
         }
@@ -2840,7 +2855,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
 
             if (canUse && settings.autodl && !hasPrefix && !KNOWN_COMMANDS.has(cmd)) {
                 const url = extractFirstUrl(body);
-                if (url && /(instagram\.com|fb\.watch|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
+                if (url && /(instagram\.com|fb\.watch|fb\.com|facebook\.com|youtu\.be|youtube\.com|tiktok\.com|twitter\.com|x\.com)/i.test(url)) {
                     await runAutoDl(sock, remoteJid, msg, url, true).catch((err) => console.log("[AUTODL]", err?.message || err));
                     continue;
                 }
