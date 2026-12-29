@@ -32,11 +32,10 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.3.0";
+const BOT_RELEASE = "V1.4.0";
 const CHANGELOG = [
-    "New Sayan API for play, song, music and video",
-    "Old download APIs removed",
-    "AutoDL now downloads YouTube links too",
+    "New YTDL API added for video, song and AutoDL",
+    "Video 'broken file' error fixed",
     "All existing commands retained",
 ];
 
@@ -123,6 +122,7 @@ const CONFIG = {
     GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || "").trim(),
     GEMINI_MODEL: String(process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
     SAYAN_API_URL: "https://api.sayan-nexuswork.workers.dev",
+    YTDL_API_URL: "https://api-abztech.apps.mistral.run/download/ytdl?url=",
     PORT: Number(process.env.PORT || 8000),
     SESSION_ID: String(process.env.SESSION_ID || "").trim(),
     PAIR_API_URL: String(process.env.PAIR_API_URL || "https://rahul-ai-pair.onrender.com/pair").replace(/\/+$/, ""),
@@ -781,6 +781,12 @@ function toWhatsAppMp4(input) {
         run(["-hide_banner", "-i", base], (_c, info, err) => {
             // ffmpeg not installed: send the file as it is
             if (err?.code === "ENOENT") { clean(); return resolve(input); }
+            // ffmpeg could not run or crashed: a normal H.264 MP4 can be sent as it is
+            if ((err || !/Input #/.test(info)) && input.subarray(4, 8).toString("ascii") === "ftyp" && input.includes("avc1")) {
+                console.log("[FFMPEG] could not check video:", err?.message || info.slice(-300));
+                clean();
+                return resolve(input);
+            }
             const video = info.split("\n").find((l) => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
             if (!video) { clean(); return resolve(null); }
             const audio = info.split("\n").find((l) => /Stream #.*Audio:/.test(l));
@@ -1729,6 +1735,48 @@ async function sayanInfo(route, query) {
     }
 }
 
+// ===================== ABZTECH YTDL API =====================
+// Accepts a JSON reply with links, or the media file itself
+async function abzDownload(watchUrl, kind) {
+    try {
+        const res = await fetch(`${CONFIG.YTDL_API_URL}${encodeURIComponent(watchUrl)}`, { headers: { "User-Agent": "RAHUL-AI" }, signal: AbortSignal.timeout(60000) });
+        if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+        const type = (res.headers.get("content-type") || "").toLowerCase();
+        let videos = [], audios = [], title = "";
+        if (/^(video|audio)\/|octet-stream/.test(type)) {
+            await res.body?.cancel();
+            const self = `${CONFIG.YTDL_API_URL}${encodeURIComponent(watchUrl)}`;
+            if (type.startsWith("audio/")) audios = [self];
+            else videos = [self];
+        } else {
+            const body = await res.text();
+            let data = body;
+            try { data = JSON.parse(body); } catch {}
+            ({ video: videos, audio: audios } = collectSayanLinks(data));
+            title = data?.title || data?.result?.title || data?.data?.title || "";
+            if (!videos.length && !audios.length) console.log("[YTDL API] no links:", body.slice(0, 300));
+        }
+        if (kind === "audio") {
+            for (const link of audios.slice(0, 3)) {
+                const audio = await downloadSayanMedia(link, "audio");
+                if (audio) return { ...audio, title };
+            }
+        }
+        for (const link of videos.slice(0, 3)) {
+            const video = await downloadSayanMedia(link, "video");
+            if (!video) continue;
+            if (kind === "video") return { ...video, title };
+            const audio = await audioFromVideo(video.buffer);
+            if (audio) return { ...audio, isAudio: true, title };
+        }
+        lastSayanError = "ytdl: no usable file";
+    } catch (err) {
+        lastSayanError = `ytdl: ${err?.message || err}`.slice(0, 300);
+        console.log("[YTDL API]", lastSayanError);
+    }
+    return null;
+}
+
 // input = YouTube link or song name; kind = "audio" | "video"
 async function sayanYouTube(input, kind, routes = kind === "audio" ? ["play", "music"] : ["video"]) {
     lastSayanError = "";
@@ -1746,18 +1794,40 @@ async function sayanYouTube(input, kind, routes = kind === "audio" ? ["play", "m
         }
         if (title) queries.push({ q: title, strict: false });
     }
+    // returns the file only if WhatsApp can play it
+    const usable = async (media) => {
+        if (!media || kind !== "video") return media;
+        const buffer = await toWhatsAppMp4(media.buffer);
+        return buffer ? { ...media, buffer } : null;
+    };
+    const fromYtdl = async () => {
+        let videoId = id, title = "";
+        if (!videoId) {
+            const info = await sayanInfo(routes[0], input);
+            videoId = info?.videoId || "";
+            title = info?.title || "";
+        }
+        if (!videoId) return null;
+        const media = await usable(await abzDownload(`https://www.youtube.com/watch?v=${videoId}`, kind));
+        return media ? { ...media, title: media.title || title || songTitles.get(videoId), videoId } : null;
+    };
+    if (kind === "video") {
+        const media = await fromYtdl();
+        if (media) return media;
+    }
     for (const route of routes) {
         for (const { q, strict } of queries) {
             const info = await sayanInfo(route, q);
             // never send a different video for a link
             if (!info || (strict && info.videoId !== id)) continue;
-            const media = await downloadSayanMedia(info.url, kind);
+            const media = await usable(await downloadSayanMedia(info.url, kind));
             if (media) return { ...media, title: info.title, videoId: info.videoId };
             sayanCache.delete(`${route}:${q}`);
             lastSayanError = `${route}: file download failed`;
         }
     }
-    return null;
+    // songs: YTDL API is the backup
+    return kind === "audio" ? fromYtdl() : null;
 }
 
 // ===================== INSTAGRAM MEDIA (SAYAN API) =====================
