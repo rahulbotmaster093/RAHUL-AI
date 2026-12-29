@@ -1992,9 +1992,9 @@ async function sayanMedia(url, mode = "auto") {
     }
 }
 
-// Dedicated Instagram AutoDL provider. This intentionally bypasses Sayan and OmegaTech.
+// Instagram AutoDL provider. This bypasses the failing Sayan/OmegaTech APIs.
 let lastAutoDlError = "";
-async function tiooInstagramAutoDl(url, mode = "auto") {
+async function instagramAutoDlMedia(url, mode = "auto", base = "https://api.ryzendesu.vip/api/downloader/igdl") {
     lastAutoDlError = "";
     let clean = String(url || "").trim();
     try {
@@ -2008,34 +2008,34 @@ async function tiooInstagramAutoDl(url, mode = "auto") {
     }
 
     try {
-        const endpoint = `https://backend1.tioo.eu.org/api/downloader/igdl?url=${encodeURIComponent(clean)}`;
+        const endpoint = `${base}?url=${encodeURIComponent(clean)}`;
         const response = await fetch(endpoint, {
             headers: { Accept: "application/json, text/plain, video/*, image/*", "User-Agent": "RAHUL-AI" },
             signal: AbortSignal.timeout(15000),
         });
-        if (!response.ok) throw new Error(`Instagram downloader HTTP ${response.status}`);
+        if (!response.ok) throw new Error(`Ryzendesu downloader HTTP ${response.status}`);
         const contentType = (response.headers.get("content-type") || "").toLowerCase();
         if (contentType.startsWith("video/")) {
             const buffer = Buffer.from(await response.arrayBuffer());
             if (buffer.length > 4096 && buffer.length <= 90 * 1024 * 1024) return { buffer, isAudio: false };
-            throw new Error("Instagram downloader returned an invalid video file");
+            throw new Error("Ryzendesu downloader returned an invalid video file");
         }
         if (contentType.startsWith("audio/")) {
             const buffer = Buffer.from(await response.arrayBuffer());
             if (isValidAudioBuffer(buffer, 4096)) return { buffer, isAudio: true, mimetype: contentType.split(";")[0] };
-            throw new Error("Instagram downloader returned an invalid audio file");
+            throw new Error("Ryzendesu downloader returned an invalid audio file");
         }
         if (contentType.startsWith("image/")) {
             const buffer = Buffer.from(await response.arrayBuffer());
             if (buffer.length > 4096 && buffer.length <= 16 * 1024 * 1024) return { buffer, images: [buffer], isImage: true };
-            throw new Error("Instagram downloader returned an invalid image file");
+            throw new Error("Ryzendesu downloader returned an invalid image file");
         }
 
         const body = await response.text();
         let payload;
         try { payload = JSON.parse(body); } catch { payload = body; }
         if (payload && typeof payload === "object" && (payload.success === false || payload.status === false || payload.error)) {
-            throw new Error(String(payload.message || payload.error || "Instagram downloader reported failure"));
+            throw new Error(String(payload.message || payload.error || "Ryzendesu downloader reported failure"));
         }
 
         const downloadCandidate = async (link) => {
@@ -2063,7 +2063,7 @@ async function tiooInstagramAutoDl(url, mode = "auto") {
                 if (mediaType.startsWith("video/") || hasVideoTrack(buffer)) return { buffer, isAudio: false };
                 return null;
             } catch (err) {
-                console.log("[AUTODL][TIOO-MEDIA]", err?.message || err);
+                console.log("[AUTODL][RYZENDESU-MEDIA]", err?.message || err);
                 return null;
             }
         };
@@ -2114,10 +2114,10 @@ async function tiooInstagramAutoDl(url, mode = "auto") {
             }
             if (images.length) return { buffer: images[0], images, isImage: true };
         }
-        throw new Error(`Instagram downloader returned no usable media URL (video=${links.video.length}, audio=${links.audio.length}, image=${links.image.length})`);
+        throw new Error(`Ryzendesu downloader returned no usable media URL (video=${links.video.length}, audio=${links.audio.length}, image=${links.image.length})`);
     } catch (err) {
         lastAutoDlError = String(err?.message || err).slice(0, 250);
-        console.log("[AUTODL][TIOO-INSTAGRAM]", lastAutoDlError);
+        console.log("[AUTODL][RYZENDESU-INSTAGRAM]", lastAutoDlError);
         return null;
     }
 }
@@ -2179,9 +2179,23 @@ async function runAutoDl(sock, remoteJid, msg, url, notifyOnFail = false) {
     try {
         const youtube = /youtube\.com|youtu\.be/i.test(url);
         const instagram = /instagram\.com/i.test(url);
-        const media = instagram
-            ? await tiooInstagramAutoDl(url, "auto")
+        let media = instagram
+            ? await instagramAutoDlMedia(url, "auto")
             : await fetchMediaFromUrl(url, "auto");
+        const reelLink = instagram && /\/(reel|reels|tv)\//i.test(url);
+        // A Reel must not be mistaken for its cover image; try the second
+        // endpoint and then yt-dlp if the first provider only returned a photo.
+        if (reelLink && media?.isImage) media = null;
+        if (instagram && !media) {
+            media = await instagramAutoDlMedia(url, "auto", "https://backend1.tioo.eu.org/api/downloader/igdl");
+            if (reelLink && media?.isImage) media = null;
+        }
+        if (instagram && !media) {
+            media = await ytdlpVideo(url).catch((err) => {
+                console.log("[AUTODL][INSTAGRAM-YTDLP]", err?.message || err);
+                return null;
+            });
+        }
         let sent = false;
         let audio = null;
         if (media?.isImage) {
