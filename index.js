@@ -1789,95 +1789,161 @@ async function downloadYtVideo(url) {
     return buf && hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
 }
 
-// ===================== INSTAGRAM (more than one source) =====================
-// true only for a video file (audio-only MP4 has no "vide" track)
+// ===================== INSTAGRAM AUTODL (SAYAN API ONLY) =====================
+// Instagram uses only the requested Sayan endpoint. Other platform APIs below
+// remain unchanged.
 function hasVideoTrack(buf) {
     if (!Buffer.isBuffer(buf) || buf.length <= 16384) return false;
     if (buf[0] === 0x1a && buf[1] === 0x45) return true;
     return buf.subarray(4, 8).toString("ascii") === "ftyp" && buf.includes("vide");
 }
 
-// downloads a link and accepts it only if it really is a video
-async function downloadRealVideo(link) {
-    try {
-        const res = await fetch(link, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(60000) });
-        if (!res.ok) return null;
-        const buf = Buffer.from(await res.arrayBuffer());
-        return hasVideoTrack(buf) ? { buffer: buf, isAudio: false } : null;
-    } catch { return null; }
+function collectSayanLinks(payload) {
+    const found = { video: [], audio: [] };
+    const seen = new Set();
+
+    const add = (raw, context = "") => {
+        if (typeof raw !== "string") return;
+        const matches = raw.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+        for (let link of matches) {
+            link = link.replace(/[),.;\]}]+$/, "");
+            if (!/^https?:\/\//i.test(link) || seen.has(link)) continue;
+            if (/thumbnail|thumb|avatar|profile|cover|image|\.jpe?g(?:\?|$)|\.png(?:\?|$)|\.webp(?:\?|$)/i.test(context + " " + link)) continue;
+            seen.add(link);
+            (/(^|[._-])(audio|mp3|music|sound)([._-]|$)/i.test(context) ? found.audio : found.video).push(link);
+        }
+    };
+
+    const walk = (value, context = "", depth = 0) => {
+        if (depth > 8 || value == null) return;
+        if (typeof value === "string") {
+            add(value, context);
+            // Some workers return JSON as a string rather than a JSON object.
+            if (/^[\s]*[{\[]/.test(value)) {
+                try { walk(JSON.parse(value), context, depth + 1); } catch {}
+            }
+            return;
+        }
+        if (Array.isArray(value)) {
+            for (const item of value) walk(item, context, depth + 1);
+            return;
+        }
+        if (typeof value === "object") {
+            for (const [key, item] of Object.entries(value)) {
+                walk(item, `${context}.${key}`, depth + 1);
+            }
+        }
+    };
+
+    walk(payload);
+    return found;
 }
 
-async function instagramMedia(url) {
-    // Normalize Instagram post/reel URLs and discard tracking parameters.
+async function downloadSayanMedia(link, kind = "video") {
+    try {
+        const res = await fetch(link, {
+            headers: {
+                "User-Agent": "Mozilla/5.0 (compatible; RAHUL-AI/1.0)",
+                "Accept": "*/*",
+            },
+            signal: AbortSignal.timeout(60000),
+        });
+        if (!res.ok) throw new Error(`media HTTP ${res.status}`);
+        const size = Number(res.headers.get("content-length") || 0);
+        if (size > 90 * 1024 * 1024) {
+            await res.body?.cancel();
+            throw new Error("media exceeds 90 MB limit");
+        }
+        const buffer = Buffer.from(await res.arrayBuffer());
+        if (buffer.length < 4096 || buffer.length > 90 * 1024 * 1024) return null;
+
+        if (kind === "video") {
+            return hasVideoTrack(buffer) ? { buffer, isAudio: false } : null;
+        }
+        if (!isValidAudioBuffer(buffer)) return null;
+        if (buffer.subarray(4, 8).toString("ascii") === "ftyp" && !hasVideoTrack(buffer)) {
+            return { buffer, mimetype: "audio/mp4", isAudio: true };
+        }
+        if (buffer.subarray(0, 3).toString("ascii") === "ID3" ||
+            (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
+            return { buffer, mimetype: "audio/mpeg", isAudio: true };
+        }
+        const mp3 = await transcodeToCleanMp3(buffer).catch(() => null);
+        return mp3 ? { buffer: mp3, mimetype: "audio/mpeg", isAudio: true } : null;
+    } catch (err) {
+        console.log(`[INSTA][SAYAN MEDIA] ${kind}:`, err?.message || err);
+        return null;
+    }
+}
+
+async function sayanInstagramMedia(url, mode = "auto") {
     let clean;
     try {
         const parsed = new URL(String(url).trim());
         const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-        if (host !== "instagram.com" && !host.endsWith(".instagram.com")) return null;
+        if (host !== "instagram.com" && !host.endsWith(".instagram.com")) {
+            throw new Error("Not an Instagram URL");
+        }
         const match = parsed.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i);
-        if (!match) throw new Error("Unsupported Instagram URL; expected /p/, /reel/ or /tv/ post URL");
+        if (!match) throw new Error("Unsupported Instagram post/reel URL");
         clean = `https://www.instagram.com/${match[1]}/${match[2]}/`;
     } catch (err) {
-        console.log("[INSTA] invalid URL:", err?.message || err);
+        console.log("[INSTA][SAYAN] invalid URL:", err?.message || err);
         return null;
     }
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rahul-ig-"));
+    const endpoint = `https://api.sayan-nexuswork.workers.dev/insta?url=${encodeURIComponent(clean)}`;
     try {
-        const output = path.join(dir, "media.%(ext)s");
-        // Try a single-file MP4 first (does not require a merge), then allow
-        // separate best video/audio streams if ffmpeg is available on the host.
-        const attempts = [
-            ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
-             "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
-             "--force-ipv4", "--geo-bypass", "--max-filesize", "90M", "-f", "best[ext=mp4]/best",
-             "-o", output, "--", clean],
-            ["--no-playlist", "--no-warnings", "--no-progress", "--retries", "2",
-             "--fragment-retries", "2", "--extractor-retries", "2", "--socket-timeout", "25",
-             "--force-ipv4", "--geo-bypass", "--max-filesize", "90M", "-f", "bestvideo*+bestaudio/best",
-             "--merge-output-format", "mp4", "-o", output, "--", clean],
-        ];
-        for (let i = 0; i < attempts.length; i++) {
-            const ok = await runCmd("yt-dlp", attempts[i], 150000);
-            if (!ok) {
-                console.log(`[INSTA] yt-dlp attempt ${i + 1} failed; trying next format/source`);
-                continue;
-            }
-            for (const name of fs.readdirSync(dir)) {
-                if (!/^media\.(mp4|m4v|webm|mkv|mov)$/i.test(name)) continue;
-                const file = path.join(dir, name);
-                const stat = fs.statSync(file);
-                if (!stat.isFile() || stat.size < 4096 || stat.size > 90 * 1024 * 1024) continue;
-                const buffer = fs.readFileSync(file);
-                if (hasVideoTrack(buffer)) return { buffer, isAudio: false };
-            }
-        }
-        console.log("[INSTA] yt-dlp returned no valid video. Instagram may be blocking this server or the post may not be accessible without login.");
-    } catch (err) {
-        console.log("[INSTA] yt-dlp:", err?.stack || err?.message || err);
-    } finally {
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-    }
-
-    // Public embed fallback. This cannot access private/login-restricted posts.
-    try {
-        const res = await fetch(`${clean}embed/`, {
-            headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36", Accept: "text/html" },
-            signal: AbortSignal.timeout(25000),
+        const response = await fetch(endpoint, {
+            headers: { "Accept": "application/json, text/plain, */*", "User-Agent": "RAHUL-AI" },
+            signal: AbortSignal.timeout(45000),
         });
-        if (!res.ok) throw new Error(`embed HTTP ${res.status}`);
-        const html = await res.text();
-        const match = html.match(/"video_url"\s*:\s*("(?:[^"\\]|\\.)*")/);
-        if (match) {
-            const videoUrl = JSON.parse(match[1]);
-            const video = await downloadRealVideo(videoUrl);
-            if (video) return video;
+        if (!response.ok) throw new Error(`API HTTP ${response.status}`);
+
+        const contentType = response.headers.get("content-type") || "";
+        let payload;
+        if (contentType.includes("application/json")) {
+            payload = await response.json();
+        } else {
+            const body = await response.text();
+            try { payload = JSON.parse(body); } catch { payload = body; }
         }
-        console.log("[INSTA] embed page did not expose a downloadable video URL");
+
+        if (payload && typeof payload === "object" &&
+            (payload.success === false || payload.status === false || payload.error)) {
+            throw new Error(String(payload.message || payload.error || "API reported failure"));
+        }
+
+        const links = collectSayanLinks(payload);
+
+        // If the API exposes a separate audio URL, prefer it for an audio request.
+        if (mode === "audio") {
+            for (const link of links.audio.slice(0, 4)) {
+                const audio = await downloadSayanMedia(link, "audio");
+                if (audio) return audio;
+            }
+        }
+
+        for (const link of links.video.slice(0, 5)) {
+            const video = await downloadSayanMedia(link, "video");
+            if (!video) continue;
+            if (mode !== "audio") return video;
+
+            const mp3 = await transcodeToCleanMp3(video.buffer).catch(() => null);
+            if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
+        }
+
+        // Some API responses provide audio only.
+        for (const link of links.audio.slice(0, 4)) {
+            const audio = await downloadSayanMedia(link, "audio");
+            if (audio) return audio;
+        }
+
+        throw new Error("API response contained no downloadable video/audio URL");
     } catch (err) {
-        console.log("[INSTA] embed:", err?.message || err);
+        console.log("[INSTA][SAYAN API]:", err?.stack || err?.message || err);
+        return null;
     }
-    return null;
 }
 
 async function fetchMediaFromUrl(url, mode = "auto") {
@@ -1892,36 +1958,10 @@ async function fetchMediaFromUrl(url, mode = "auto") {
         } catch { return null; }
     }
 
-    // Instagram: try the configured resolver first, then the local yt-dlp/embed fallback.
-    // A public post can still fail when Instagram rate-limits or requires a logged-in session.
+    // Instagram: use only the requested Sayan API. No other Instagram API or
+    // yt-dlp/embed fallback is called. Other platforms keep their existing APIs.
     if (instagram) {
-        const apiVideo = await omegaVideo(url).catch((err) => {
-            console.log("[INSTA][OMEGA VIDEO]", err?.message || err);
-            return null;
-        });
-        if (apiVideo?.buffer && mode !== "audio") return apiVideo;
-        if (apiVideo?.buffer && mode === "audio") {
-            const extracted = await audioFromVideo(apiVideo.buffer).catch(() => null);
-            if (extracted?.buffer) return { ...extracted, isAudio: true };
-        }
-
-        const ig = await instagramMedia(url).catch((err) => {
-            console.log("[INSTA][YTDLP]", err?.message || err);
-            return null;
-        });
-        if (ig?.buffer) {
-            if (mode !== "audio") return ig;
-            const mp3 = await transcodeToCleanMp3(ig.buffer).catch(() => null);
-            if (mp3) return { buffer: mp3, isAudio: true, mimetype: "audio/mpeg" };
-        }
-
-        // Some resolver APIs expose an audio-only URL even when video extraction fails.
-        const apiAudio = await omegaAudio(url).catch((err) => {
-            console.log("[INSTA][OMEGA AUDIO]", err?.message || err);
-            return null;
-        });
-        if (apiAudio?.buffer && (mode === "audio" || mode === "auto")) return apiAudio;
-        return null;
+        return sayanInstagramMedia(url, mode);
     }
 
     // Other platforms: OmegaTech API first.
