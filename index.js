@@ -1246,7 +1246,7 @@ function dp() { return settings.noprefix ? "" : CONFIG.PREFIX; }
 
 // ===================== SWIPE CARD (CAROUSEL) MENU =====================
 const MENU2_CARDS = [
-    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "alive", "status", "repo", "owner", "jid", "uptime"]],
+    ["MAIN", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "list2", "alive", "status", "repo", "owner", "jid", "uptime"]],
     ["DOWNLOAD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "insta", "fb"]],
     ["SEARCH & AI", ["yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define"]],
     ["CONVERT", ["mp3", "tts", "tourl", "upload", "geturl", "uguu", "base64", "hash", "reverse", "sticker", "toimg"]],
@@ -1405,6 +1405,18 @@ function buildListCmd() {
         "*╰───────────◆*",
     ].join("\n"));
     return [`📜 *${CONFIG.BOT_NAME} COMMAND LIST*`, ...blocks, `_Total: ${n} commands_`].join("\n\n");
+}
+
+// Alternative text command list; the original listcmd remains unchanged.
+function buildListCmd2() {
+    const icons = ["🏠", "📥", "🔎", "🔄", "🛠️", "🎉", "⚙️", "🤖", "📡", "🔗"];
+    let n = 0;
+    const blocks = singleMenuCards().map(([title, list], i) => [
+        `┌──〔 ${icons[i] || "📌"} ${title} 〕`,
+        ...list.map(c => `│ ${String(++n).padStart(2, "0")} • ${dp()}${c}`),
+        "└──────────────◇"
+    ].join("\n"));
+    return [`📜 *${CONFIG.BOT_NAME} | LIST 2*`, ...blocks, `_Total: ${n} commands_`].join("\n\n");
 }
 
 // ===================== MENU2: CATEGORY LIST STYLE =====================
@@ -2338,7 +2350,7 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    card: "Swipe card menu", simple: "Simple text menu", simple2: "Numbered command list", table: "Table menu",
+    list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple2: "Numbered command list", table: "Table menu",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 const currentMenuTheme = () => (MENU_THEMES[settings.menuTheme] ? settings.menuTheme : settings.menutable ? "table" : "card");
@@ -2347,6 +2359,7 @@ async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
+        if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
         if (theme === "simple2") return await sock.sendMessage(jid, { text: buildListCmd() });
         if (theme === "table") return await sendTableMenu(sock, jid, userName);
         if (theme === "button") return await sendPollButtons(sock, jid, menuButtons(1), menuTitle(1));
@@ -2902,6 +2915,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "listcmd": { await reply(buildListCmd()); break; }
+                case "list2": { await reply(buildListCmd2()); break; }
                 case "clear": {
                     // Deleting cannot be undone, so this is owner only and takes no extra words
                     if (!(msg.key.fromMe || isOwner && !isExtra)) return reply("❌ Owner only command.");
