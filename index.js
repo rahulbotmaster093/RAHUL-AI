@@ -32,9 +32,9 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.4.4";
+const BOT_RELEASE = "V1.4.7";
 const CHANGELOG = [
-    "3-column table menu, no Download prompt",
+    "Table menu message format updated",
     "New YTDL API added for video, song and AutoDL",
     "Video 'broken file' error fixed",
     "All existing commands retained",
@@ -2400,7 +2400,7 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    canvas: "Canvas table menu", native: "Real table (may ask Download)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
+    canvas: "Canvas table menu", text: "Text table menu (no Download)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 // an old saved "simple2" now means "simple1", and removed "nova" falls back to canvas
@@ -2426,10 +2426,11 @@ function menuColumns() {
 
 // plain text table: a normal message, so WhatsApp shows no "Download" warning
 function buildTextTable(userName) {
-    const rows = menuColumns();
-    const widths = [0, 1, 2].map((c) => Math.max(...rows.map((r) => r[c].length)));
-    const line = widths.map((w) => "-".repeat(w)).join("+");
-    const table = [line, ...rows.map((r) => r.map((cmd, c) => cmd.padEnd(widths[c])).join("|")), line];
+    const [[, left], [, right]] = CANVAS_MENU_COLUMNS;
+    const line = `${"-".repeat(11)}+${"-".repeat(9)}`;
+    const table = [line, `${"GENERAL".padEnd(11)}|CMD`, line];
+    for (let i = 0; i < Math.max(left.length, right.length); i++) table.push(`${(left[i] || "").padEnd(11)}|${right[i] || ""}`);
+    table.push(line);
     return [
         `🤖 *${CONFIG.BOT_NAME}*`,
         `👤 ${userName || "User"}`,
@@ -2441,40 +2442,39 @@ function buildTextTable(userName) {
 
 // native WhatsApp table (same rich format Meta AI replies use): a real table, not a photo
 function buildTableMessage(userName) {
-    const rows = [{ items: ["MAIN", "SETTINGS", "CMD"], isHeading: true }];
-    for (const r of menuColumns()) rows.push({ items: r });
+    // one 3-column table per category
+    const tables = MENU2_CARDS.map(([title, list]) => {
+        const rows = [{ items: [title, "", ""], isHeading: true }];
+        for (let k = 0; k < list.length; k += 3) rows.push({ items: [0, 1, 2].map((c) => (list[k + c] ? `${dp()}${list[k + c]}` : "")) });
+        return rows;
+    });
     const header = `*${CONFIG.BOT_NAME}*\nCOMMAND MENU\nUser: ${userName || "User"} | Mode: ${String(settings.mode || "public").toUpperCase()} | Prefix: ${dp() || "off"}`;
     const footer = `Type ${dp()}menu2 for full list • Powered by ${CONFIG.OWNER_NAME}`;
     const responseId = crypto.randomUUID();
     const section = (primitive) => ({ view_model: { primitive, __typename: "GenAISingleLayoutViewModel" } });
     const text = (value) => section({ text: value, __typename: "GenAIMarkdownTextUXPrimitive" });
-    const sections = [
-        text(header),
-        section({ rows: rows.map((r) => ({ is_header: !!r.isHeading, cells: r.items, markdown_cells: r.items.map((t) => ({ text: t })) })), __typename: "GenATableUXPrimitive" }),
-        text(footer),
-    ];
+    const table = (rows) => section({ rows: rows.map((r) => ({ is_header: !!r.isHeading, cells: r.items, markdown_cells: r.items.map((t) => ({ text: t })) })), __typename: "GenATableUXPrimitive" });
+    const sections = [text(header), ...tables.map(table), text(footer)];
     return {
         messageContextInfo: {
-            deviceListMetadata: {},
+            threadId: [],
+            deviceListMetadata: { senderKeyIndexes: [], recipientKeyIndexes: [], recipientKeyHash: "", recipientTimestamp: Math.floor(Date.now() / 1000) },
             deviceListMetadataVersion: 2,
             messageSecret: crypto.randomBytes(32),
-            botMetadata: { messageDisclaimerText: "", botResponseId: responseId },
         },
         botForwardedMessage: {
             message: {
                 richResponseMessage: {
                     messageType: 1,
-                    submessages: [
-                        { messageType: 2, messageText: header },
-                        { messageType: 4, tableMetadata: { title: "", rows } },
-                        { messageType: 2, messageText: footer },
-                    ],
+                    // one plain-text fallback only; the tables travel in unifiedResponse
+                    submessages: [{ messageType: 2, messageText: [header, ...MENU2_CARDS.map(([title, list]) => `${title}: ${list.join(", ")}`), footer].join("\n\n") }],
                     unifiedResponse: { data: Buffer.from(JSON.stringify({ response_id: responseId, sections })) },
                     contextInfo: {
-                        forwardingScore: 1,
+                        forwardingScore: 2,
                         isForwarded: true,
-                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                        forwardedAiBotMessageInfo: { botJid: "0@bot" },
                         forwardOrigin: 4,
+                        botMessageSharingInfo: { botEntryPointOrigin: 1, forwardScore: 2 },
                     },
                 },
             },
@@ -2494,8 +2494,8 @@ async function sendNativeMenu(sock, jid, userName) {
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
-        if (theme === "canvas") return await sendCanvasMenu(sock, jid, userName);
-        if (theme === "native") return await sendNativeMenu(sock, jid, userName);
+        if (theme === "canvas") return await sendNativeMenu(sock, jid, userName);
+        if (theme === "text") return await sendCanvasMenu(sock, jid, userName);
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
         if (theme === "simple1") return await sendSimple1Menu(sock, jid);
@@ -2504,7 +2504,7 @@ async function sendThemedMenu(sock, jid, userName) {
         if (theme === "dashboard") return await sendMenu2Dash(sock, jid, userName);
         if (theme === "tap") return await sendMenu3(sock, jid, userName);
         if (theme === "card") return await sendCarouselMenu(sock, jid);
-        return await sendCanvasMenu(sock, jid, userName);
+        return await sendNativeMenu(sock, jid, userName);
     } catch (err) {
         console.log("[MENUTHEME]", err?.message || err);
         return sock.sendMessage(jid, { text: buildMenu() });
