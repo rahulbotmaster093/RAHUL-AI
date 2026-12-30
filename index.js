@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -1671,7 +1672,7 @@ function menuTitle(page) {
 }
 
 async function sendSettings(sock, jid, quoted, changed = "") {
-    if (settings.buttons || currentMenuTheme() !== "card") {
+    {
         try { return await sendSettingsCards(sock, jid, changed); }
         catch (err) { console.log("[SETTINGS] Cards failed:", err?.message || err); }
     }
@@ -1692,6 +1693,33 @@ function buildSettingsText() {
         ]),
         box("TOGGLES", TOGGLES.map(([key, label]) => `${label} : *${flag(settings[key])}*`)),
     ].join("\n\n");
+}
+
+// ===================== COMMAND REPLIES FOLLOW MENUTHEME =====================
+const replyContext = new AsyncLocalStorage();
+// menu commands keep their own look; pair/connect replies must stay easy to copy
+const UNTHEMED_COMMANDS = new Set(["menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect"]);
+
+function themeReply(cmd, text) {
+    if (/[┌╭╔〔]|```/.test(text)) return text; // already styled, or code
+    const theme = currentMenuTheme();
+    const title = cmd.toUpperCase();
+    const lines = text.split("\n");
+    if (theme === "simple") return `*${title}*\n\n${text}`;
+    if (theme === "simple1") return [`*╭─〔 ${boldSans(title)} 〕*`, ...lines.map((l) => `*│* ${l}`), "*╰──────────────*"].join("\n");
+    if (theme === "card") return [`┌──〔 ${title} 〕`, ...lines.map((l) => `│ ${l}`), "└──────────────◇"].join("\n");
+    return text;
+}
+
+function enableThemedReplies(sock) {
+    if (sock.themedReplies) return;
+    sock.themedReplies = true;
+    const send = sock.sendMessage.bind(sock);
+    sock.sendMessage = (jid, content, options) => {
+        const cmd = replyContext.getStore();
+        if (cmd && typeof content?.text === "string") content = { ...content, text: themeReply(cmd, content.text) };
+        return send(jid, content, options);
+    };
 }
 
 // ===================== COMMAND REACTIONS =====================
@@ -2776,6 +2804,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
         if (!Array.isArray(messages) || messages.length === 0) return;
 
         for (let msg of messages) {
+            replyContext.enterWith("");
             if (!msg?.message) continue;
             const remoteJid = msg.key.remoteJid || "";
             if (remoteJid === "status@broadcast") {
@@ -2941,6 +2970,8 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (!canUse) continue;
 
             const query = args.join(" ").trim();
+            enableThemedReplies(sock);
+            replyContext.enterWith(UNTHEMED_COMMANDS.has(cmd) ? "" : cmd);
             const reply = (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg });
 
             if (ADMIN_COMMANDS.has(cmd) && !isAdmin) { if (!isExtra) await reply("❌ Owner only command."); continue; }
