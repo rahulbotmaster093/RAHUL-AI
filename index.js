@@ -32,9 +32,9 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.4.7";
+const BOT_RELEASE = "V1.4.8";
 const CHANGELOG = [
-    "Table menu message format updated",
+    "Menu: photo with category tables",
     "New YTDL API added for video, song and AutoDL",
     "Video 'broken file' error fixed",
     "All existing commands retained",
@@ -2440,35 +2440,65 @@ function buildTextTable(userName) {
     ].join("\n");
 }
 
-// native WhatsApp table (same rich format Meta AI replies use): a real table, not a photo
-function buildTableMessage(userName) {
-    // one 3-column table per category
+// image + category tables, in the rich-message layout used by Raganork-MD
+// (GPL-3.0, (C) Sourav K, github.com/souravkl11/raganork-md: core/rich-response.js)
+const TABLE_MENU_IMAGE = "https://sam-cdn.zone.id/files/dKSoQFFEHv.jpg";
+let tableImageCache = { url: "", at: 0 };
+
+// WhatsApp only shows rich-message pictures hosted on its own servers
+async function uploadTableImage(sock) {
+    if (tableImageCache.url && Date.now() - tableImageCache.at < 60 * 60 * 1000) return tableImageCache.url;
+    const source = await fetch(TABLE_MENU_IMAGE, { signal: AbortSignal.timeout(20000) });
+    if (!source.ok) throw new Error(`menu image HTTP ${source.status}`);
+    const body = Buffer.from(await source.arrayBuffer());
+    const token = crypto.createHash("sha256").update(body).digest("base64url");
+    const conn = await sock.refreshMediaConn(false);
+    let lastError = new Error("no upload host");
+    for (const { hostname } of conn.hosts) {
+        try {
+            const res = await fetch(`https://${hostname}/newsletter/newsletter-image/${token}?auth=${encodeURIComponent(conn.auth)}&token=${token}`, {
+                method: "POST", body, headers: { "Content-Type": "application/octet-stream", Origin: "https://web.whatsapp.com" }, signal: AbortSignal.timeout(30000),
+            });
+            const json = await res.json();
+            if (!json.direct_path) throw new Error("menu image upload refused");
+            tableImageCache = { url: json.url || `https://mmg.whatsapp.net${json.direct_path}`, at: Date.now() };
+            return tableImageCache.url;
+        } catch (err) {
+            lastError = err;
+        }
+    }
+    throw lastError;
+}
+
+function buildTableMessage(userName, imageUrl) {
+    const mb = (n) => `${Math.round(n / 1024 / 1024)} MB`;
+    const header = [
+        `# ${CONFIG.BOT_NAME}`,
+        `_${BOT_RELEASE.toLowerCase()} · ${String(settings.mode || "public").toLowerCase()} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
+        "",
+        `*Owner:* ${CONFIG.OWNER_NAME}`,
+        `*User:* ${userName || "User"}`,
+        `*Free RAM:* ${mb(os.freemem())} of ${mb(os.totalmem())}`,
+        `*Uptime:* ${formatUptime(Date.now() - startTime)}`,
+    ].join("\n");
     const tables = MENU2_CARDS.map(([title, list]) => {
         const rows = [{ items: [title, "", ""], isHeading: true }];
         for (let k = 0; k < list.length; k += 3) rows.push({ items: [0, 1, 2].map((c) => (list[k + c] ? `${dp()}${list[k + c]}` : "")) });
-        return rows;
+        return { messageType: 4, tableMetadata: { title, rows } };
     });
-    const header = `*${CONFIG.BOT_NAME}*\nCOMMAND MENU\nUser: ${userName || "User"} | Mode: ${String(settings.mode || "public").toUpperCase()} | Prefix: ${dp() || "off"}`;
-    const footer = `Type ${dp()}menu2 for full list • Powered by ${CONFIG.OWNER_NAME}`;
-    const responseId = crypto.randomUUID();
-    const section = (primitive) => ({ view_model: { primitive, __typename: "GenAISingleLayoutViewModel" } });
-    const text = (value) => section({ text: value, __typename: "GenAIMarkdownTextUXPrimitive" });
-    const table = (rows) => section({ rows: rows.map((r) => ({ is_header: !!r.isHeading, cells: r.items, markdown_cells: r.items.map((t) => ({ text: t })) })), __typename: "GenATableUXPrimitive" });
-    const sections = [text(header), ...tables.map(table), text(footer)];
+    const submessages = [
+        imageUrl && { messageType: 3, imageMetadata: { imageUrl: { imagePreviewUrl: imageUrl, imageHighResUrl: imageUrl }, imageText: "photo", alignment: 2 } },
+        { messageType: 2, messageText: header },
+        ...tables,
+        { messageType: 2, messageText: `_Send ${dp()}menu2 for the full list._` },
+    ].filter(Boolean);
     return {
-        messageContextInfo: {
-            threadId: [],
-            deviceListMetadata: { senderKeyIndexes: [], recipientKeyIndexes: [], recipientKeyHash: "", recipientTimestamp: Math.floor(Date.now() / 1000) },
-            deviceListMetadataVersion: 2,
-            messageSecret: crypto.randomBytes(32),
-        },
+        messageContextInfo: { messageSecret: crypto.randomBytes(32), deviceListMetadataVersion: 2 },
         botForwardedMessage: {
             message: {
                 richResponseMessage: {
                     messageType: 1,
-                    // one plain-text fallback only; the tables travel in unifiedResponse
-                    submessages: [{ messageType: 2, messageText: [header, ...MENU2_CARDS.map(([title, list]) => `${title}: ${list.join(", ")}`), footer].join("\n\n") }],
-                    unifiedResponse: { data: Buffer.from(JSON.stringify({ response_id: responseId, sections })) },
+                    submessages,
                     contextInfo: {
                         forwardingScore: 2,
                         isForwarded: true,
@@ -2488,7 +2518,13 @@ async function sendCanvasMenu(sock, jid, userName) {
 
 async function sendNativeMenu(sock, jid, userName) {
     const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
-    await sock.relayMessage(jid, buildTableMessage(userName), { messageId });
+    let imageUrl = "";
+    try {
+        imageUrl = await uploadTableImage(sock);
+    } catch (err) {
+        console.log("[MENUTHEME] image:", err?.message || err);
+    }
+    await sock.relayMessage(jid, buildTableMessage(userName, imageUrl), { messageId });
     return { key: { remoteJid: jid, id: messageId, fromMe: true } };
 }
 async function sendThemedMenu(sock, jid, userName) {
