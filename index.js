@@ -2471,16 +2471,7 @@ async function uploadTableImage(sock) {
 }
 
 function buildTableMessage(userName, imageUrl) {
-    const mb = (n) => `${Math.round(n / 1024 / 1024)} MB`;
-    const header = [
-        `# ${CONFIG.BOT_NAME}`,
-        `_${BOT_RELEASE.toLowerCase()} · ${String(settings.mode || "public").toLowerCase()} mode · ${os.platform() === "linux" ? "Linux" : os.platform()}_`,
-        "",
-        `*Owner:* ${CONFIG.OWNER_NAME}`,
-        `*User:* ${userName || "User"}`,
-        `*Free RAM:* ${mb(os.freemem())} of ${mb(os.totalmem())}`,
-        `*Uptime:* ${formatUptime(Date.now() - startTime)}`,
-    ].join("\n");
+    const header = `# ${CONFIG.BOT_NAME}`;
     const tables = MENU2_CARDS.map(([title, list]) => {
         const rows = [{ items: [title, "", ""], isHeading: true }];
         for (let k = 0; k < list.length; k += 3) rows.push({ items: [0, 1, 2].map((c) => (list[k + c] ? `${dp()}${list[k + c]}` : "")) });
