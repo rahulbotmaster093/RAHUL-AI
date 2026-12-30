@@ -32,9 +32,9 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.4.8";
+const BOT_RELEASE = "V1.4.9";
 const CHANGELOG = [
-    "Menu: photo with category tables",
+    "Menu photo preview fixed; setimg changes it",
     "New YTDL API added for video, song and AutoDL",
     "Video 'broken file' error fixed",
     "All existing commands retained",
@@ -174,6 +174,7 @@ const DEFAULT_SETTINGS = {
     ownerName: CONFIG.OWNER_NAME,
     ownerNumber: CONFIG.OWNER_NUMBER,
     menuImage: CONFIG.MENU_IMAGE,
+    tableImage: "", // photo set with setimg for the table menu
     aliveImage: CONFIG.ALIVE_IMAGE,
     menuStyle: "default",
     themeId: 1,
@@ -2443,14 +2444,10 @@ function buildTextTable(userName) {
 // image + category tables, in the rich-message layout used by Raganork-MD
 // (GPL-3.0, (C) Sourav K, github.com/souravkl11/raganork-md: core/rich-response.js)
 const TABLE_MENU_IMAGE = "https://sam-cdn.zone.id/files/dKSoQFFEHv.jpg";
-let tableImageCache = { url: "", at: 0 };
+let tableImageCache = { source: "", image: null, at: 0 };
 
 // WhatsApp only shows rich-message pictures hosted on its own servers
-async function uploadTableImage(sock) {
-    if (tableImageCache.url && Date.now() - tableImageCache.at < 60 * 60 * 1000) return tableImageCache.url;
-    const source = await fetch(TABLE_MENU_IMAGE, { signal: AbortSignal.timeout(20000) });
-    if (!source.ok) throw new Error(`menu image HTTP ${source.status}`);
-    const body = Buffer.from(await source.arrayBuffer());
+async function uploadPlainImage(sock, body) {
     const token = crypto.createHash("sha256").update(body).digest("base64url");
     const conn = await sock.refreshMediaConn(false);
     let lastError = new Error("no upload host");
@@ -2461,8 +2458,7 @@ async function uploadTableImage(sock) {
             });
             const json = await res.json();
             if (!json.direct_path) throw new Error("menu image upload refused");
-            tableImageCache = { url: json.url || `https://mmg.whatsapp.net${json.direct_path}`, at: Date.now() };
-            return tableImageCache.url;
+            return json.url || `https://mmg.whatsapp.net${json.direct_path}`;
         } catch (err) {
             lastError = err;
         }
@@ -2470,7 +2466,35 @@ async function uploadTableImage(sock) {
     throw lastError;
 }
 
-function buildTableMessage(userName, imageUrl) {
+// JPEG copy no wider than maxWidth: the chat preview stays blank for heavy pictures
+async function resizedJpeg(buffer, maxWidth, quality) {
+    try {
+        const { loadImage, createCanvas } = await import("@napi-rs/canvas");
+        const img = await loadImage(buffer);
+        const width = Math.min(maxWidth, img.width);
+        const height = Math.round((img.height * width) / img.width);
+        const canvas = createCanvas(width, height);
+        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+        return canvas.toBuffer("image/jpeg", quality);
+    } catch (err) {
+        console.log("[MENUTHEME] resize:", err?.message || err);
+        return buffer;
+    }
+}
+
+async function uploadTableImage(sock) {
+    const source = settings.tableImage || TABLE_MENU_IMAGE;
+    if (tableImageCache.source === source && Date.now() - tableImageCache.at < 60 * 60 * 1000) return tableImageCache.image;
+    const res = await fetch(source, { signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`menu image HTTP ${res.status}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    const preview = await uploadPlainImage(sock, await resizedJpeg(body, 600, 85));
+    const full = await uploadPlainImage(sock, await resizedJpeg(body, 2048, 92));
+    tableImageCache = { source, image: { preview, full }, at: Date.now() };
+    return tableImageCache.image;
+}
+
+function buildTableMessage(userName, image) {
     const header = `# ${CONFIG.BOT_NAME}`;
     const tables = MENU2_CARDS.map(([title, list]) => {
         const rows = [{ items: [title, "", ""], isHeading: true }];
@@ -2478,7 +2502,7 @@ function buildTableMessage(userName, imageUrl) {
         return { messageType: 4, tableMetadata: { title, rows } };
     });
     const submessages = [
-        imageUrl && { messageType: 3, imageMetadata: { imageUrl: { imagePreviewUrl: imageUrl, imageHighResUrl: imageUrl }, imageText: "photo", alignment: 2 } },
+        image && { messageType: 3, imageMetadata: { imageUrl: { imagePreviewUrl: image.preview, imageHighResUrl: image.full }, imageText: "photo", alignment: 2 } },
         { messageType: 2, messageText: header },
         ...tables,
         { messageType: 2, messageText: `_Send ${dp()}menu2 for the full list._` },
@@ -2509,13 +2533,13 @@ async function sendCanvasMenu(sock, jid, userName) {
 
 async function sendNativeMenu(sock, jid, userName) {
     const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
-    let imageUrl = "";
+    let image = null;
     try {
-        imageUrl = await uploadTableImage(sock);
+        image = await uploadTableImage(sock);
     } catch (err) {
         console.log("[MENUTHEME] image:", err?.message || err);
     }
-    await sock.relayMessage(jid, buildTableMessage(userName, imageUrl), { messageId });
+    await sock.relayMessage(jid, buildTableMessage(userName, image), { messageId });
     return { key: { remoteJid: jid, id: messageId, fromMe: true } };
 }
 async function sendThemedMenu(sock, jid, userName) {
@@ -2711,7 +2735,7 @@ async function runSetup(sock, jid, msg, query) {
             if (!uploaded || uploaded.note) return reply("❌ Image upload failed. Please try again.");
             url = uploaded.url;
         }
-        Object.assign(changes, { menuImage: url, aliveImage: url, menuImageMode: "default" });
+        Object.assign(changes, { menuImage: url, tableImage: url, aliveImage: url, menuImageMode: "default" });
     } else if (field === "prefix" && /^[^\p{L}\p{N}\s]{1,5}$/u.test(value)) {
         Object.assign(changes, { prefix: value, noprefix: false });
     } else if (field) {
@@ -3159,14 +3183,14 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "setimg": {
                     const directUrl = extractFirstUrl(query);
-                    if (directUrl) { settings.menuImage = directUrl; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Menu image updated:\n${directUrl}`); break; }
+                    if (directUrl) { settings.menuImage = directUrl; settings.tableImage = directUrl; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Menu image updated:\n${directUrl}`); break; }
                     const media = await downloadQuotedOrCurrentBuffer(msg);
                     if (!media?.buffer) return reply(`Usage: setimg <image_url> (or reply to an image)`);
                     const res = await fetch("https://sam-cdn.zone.id/upload", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: media.buffer });
                     const data = await res.json().catch(() => ({}));
                     const uploadUrl = typeof data.upload === "string" ? data.upload : data.upload?.url;
                     if (!res.ok || !data?.success || !uploadUrl) return reply("❌ setimg failed.");
-                    settings.menuImage = uploadUrl; saveSettings(settings); syncConfigFromSettings();
+                    settings.menuImage = uploadUrl; settings.tableImage = uploadUrl; saveSettings(settings); syncConfigFromSettings();
                     await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
                     break;
                 }
