@@ -1700,7 +1700,7 @@ function buildSettingsText() {
 // ===================== COMMAND REPLIES FOLLOW MENUTHEME =====================
 const replyContext = new AsyncLocalStorage();
 // menu commands keep their own look; pair/connect replies must stay easy to copy
-const UNTHEMED_COMMANDS = new Set(["menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect"]);
+const UNTHEMED_COMMANDS = new Set(["menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect", "play", "ytplay", "ytmp3"]);
 
 // removes any old box frame, so the current theme can draw its own
 function plainLines(text) {
@@ -1719,7 +1719,6 @@ async function sendThemedReply(sock, send, cmd, jid, content, options) {
         simple: `*${title}*\n\n${body}`,
         simple1: [`*╭─〔 ${boldSans(title)} 〕*`, ...lines.map((l) => `*│* ${l}`), "*╰──────────────*"].join("\n"),
         list2: [`┌──〔 📌 ${title} 〕`, ...lines.map((l) => `│ ${l}`), "└──────────────◇"].join("\n"),
-        text: `🤖 *${CONFIG.BOT_NAME}* | ${title}\n\`\`\`\n${"-".repeat(21)}\n${body}\n${"-".repeat(21)}\n\`\`\``,
     };
     const plain = () => send(jid, { ...content, text: framed[theme] || `*${title}*\n\n${body}` }, options);
     // edits and @mentions only work on normal text messages
@@ -2474,7 +2473,7 @@ const KNOWN_COMMANDS = new Set([
 
 // ===================== INLINE menutheme.js =====================
 const MENU_THEMES = {
-    canvas: "Canvas table menu", text: "Text table menu (no Download)", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
+    canvas: "Canvas table menu", list2: "Alternate command list", card: "Swipe card menu", simple: "Simple text menu", simple1: "Numbered menu (RAHUL AI)",
     button: "Button menu", list: "Category list menu", dashboard: "Dashboard menu", tap: "Tap to run menu",
 };
 // an old saved "simple2" now means "simple1", and removed "nova" falls back to canvas
@@ -2496,22 +2495,6 @@ function menuColumns() {
     const size = Math.ceil(all.length / 3);
     const cols = [0, 1, 2].map((c) => all.slice(c * size, (c + 1) * size));
     return Array.from({ length: size }, (_, i) => cols.map((col) => col[i] || ""));
-}
-
-// plain text table: a normal message, so WhatsApp shows no "Download" warning
-function buildTextTable(userName) {
-    const [[, left], [, right]] = CANVAS_MENU_COLUMNS;
-    const line = `${"-".repeat(11)}+${"-".repeat(9)}`;
-    const table = [line, `${"GENERAL".padEnd(11)}|CMD`, line];
-    for (let i = 0; i < Math.max(left.length, right.length); i++) table.push(`${(left[i] || "").padEnd(11)}|${right[i] || ""}`);
-    table.push(line);
-    return [
-        `🤖 *${CONFIG.BOT_NAME}*`,
-        `👤 ${userName || "User"}`,
-        `⚡ ${String(settings.mode || "public").toUpperCase()}  |  Prefix: ${dp() || "off"}`,
-        "```\n" + table.join("\n") + "\n```",
-        `_Type *${dp()}menu2* for full list_`,
-    ].join("\n");
 }
 
 // image + category tables, in the rich-message layout used by Raganork-MD
@@ -2603,10 +2586,6 @@ function buildTableMessage(userName, image) {
     };
 }
 
-async function sendCanvasMenu(sock, jid, userName) {
-    return sock.sendMessage(jid, { text: buildTextTable(userName) });
-}
-
 async function sendNativeMenu(sock, jid, userName) {
     const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
     let image = null;
@@ -2622,7 +2601,6 @@ async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
     try {
         if (theme === "canvas") return await sendNativeMenu(sock, jid, userName);
-        if (theme === "text") return await sendCanvasMenu(sock, jid, userName);
         if (theme === "simple") return await sock.sendMessage(jid, { text: buildMenu() });
         if (theme === "list2") return await sock.sendMessage(jid, { text: buildListCmd2() });
         if (theme === "simple1") return await sendSimple1Menu(sock, jid);
