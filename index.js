@@ -1342,7 +1342,9 @@ async function sendThemedCards(sock, jid, theme, title, cards) {
         : theme === "simple1"
             ? [`🤖 *RAHUL AI*`, head, ...sections.map((c) => [`*╭─〔 ${boldSans(c.name)} 〕*`, ...c.lines.map((l) => `*│* ${l}`), ...c.commands.map((x, i) => `*│* \`${String(i + 1).padStart(2, "0")}\` ${x}`), "*╰───────────◆*"].join("\n"))]
             : [head, ...sections.map((c) => [`┌──〔 ${c.name} 〕`, ...c.lines.map((l) => `│ ${l}`), ...c.commands.map((x) => `│ • ${x}`), "└──────────────◇"].join("\n"))];
-    return sock.sendMessage(jid, { text: text.join("\n\n") });
+    // canvas, text and list2 are drawn by the reply theme
+    if (["canvas", "text", "list2"].includes(theme)) return sock.sendMessage(jid, { text: [info, ...sections.map((c) => c.commands.join("\n"))].join("\n\n") });
+    return sock.sendMessage(jid, { text: text.join("\n\n"), themed: true });
 }
 
 async function sendCarousel(sock, jid, title, cards, firstImage) {
@@ -1700,15 +1702,54 @@ const replyContext = new AsyncLocalStorage();
 // menu commands keep their own look; pair/connect replies must stay easy to copy
 const UNTHEMED_COMMANDS = new Set(["menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect"]);
 
-function themeReply(cmd, text) {
-    if (/[┌╭╔〔]|```/.test(text)) return text; // already styled, or code
+// removes any old box frame, so the current theme can draw its own
+function plainLines(text) {
+    const lines = text.split("\n")
+        .filter((l) => !/^[\s*]*[┌└╭╰╔╚├][─━═┄\s*⬟◇┐┘╮╯╗╝┤]*$/.test(l))
+        .map((l) => l.replace(/^\s*\*?[│┃║]\*?\s?/, "").replace(/^\s*\*?[┌╭╔└╰╚][─━═┄]*\s*/, "").replace(/\s*[─━═┄⬟◇┐╮╗]+\*?$/, ""));
+    return lines.join("\n").trim().split("\n");
+}
+
+async function sendThemedReply(sock, send, cmd, jid, content, options) {
     const theme = currentMenuTheme();
     const title = cmd.toUpperCase();
-    const lines = text.split("\n");
-    if (theme === "simple") return `*${title}*\n\n${text}`;
-    if (theme === "simple1") return [`*╭─〔 ${boldSans(title)} 〕*`, ...lines.map((l) => `*│* ${l}`), "*╰──────────────*"].join("\n");
-    if (theme === "card") return [`┌──〔 ${title} 〕`, ...lines.map((l) => `│ ${l}`), "└──────────────◇"].join("\n");
-    return text;
+    const lines = plainLines(content.text);
+    const body = lines.join("\n");
+    const framed = {
+        simple: `*${title}*\n\n${body}`,
+        simple1: [`*╭─〔 ${boldSans(title)} 〕*`, ...lines.map((l) => `*│* ${l}`), "*╰──────────────*"].join("\n"),
+        list2: [`┌──〔 📌 ${title} 〕`, ...lines.map((l) => `│ ${l}`), "└──────────────◇"].join("\n"),
+        text: `🤖 *${CONFIG.BOT_NAME}* | ${title}\n\`\`\`\n${"-".repeat(21)}\n${body}\n${"-".repeat(21)}\n\`\`\``,
+    };
+    const plain = () => send(jid, { ...content, text: framed[theme] || `*${title}*\n\n${body}` }, options);
+    // edits and @mentions only work on normal text messages
+    if (framed[theme] || content.edit || content.mentions) return plain();
+    try {
+        if (theme === "canvas") {
+            const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
+            const message = buildTableMessage("", null);
+            const rows = [{ items: [title], isHeading: true }, ...lines.filter((l) => l.trim()).map((l) => ({ items: [l.replace(/[*_`]/g, "")] }))];
+            message.botForwardedMessage.message.richResponseMessage.submessages = [
+                { messageType: 2, messageText: `# ${CONFIG.BOT_NAME}` },
+                { messageType: 4, tableMetadata: { title, rows } },
+            ];
+            await sock.relayMessage(jid, message, { messageId });
+            return { key: { remoteJid: jid, id: messageId, fromMe: true } };
+        }
+        const text = `*${title}*\n\n${body}`;
+        const p = CONFIG.PREFIX;
+        if (theme === "button") {
+            if (text.length > 255) await send(jid, { text }, options);
+            return await sendPollButtons(sock, jid, [{ id: `${p}menu`, text: "🏠 Menu" }, { id: `${p}settings`, text: "⚙️ Settings" }], text.length > 255 ? `⚡ ${title}` : text);
+        }
+        const buttons = theme === "list"
+            ? [{ name: "single_select", buttonParamsJson: JSON.stringify({ title: "📂 Options", sections: [{ title: "Options", rows: [{ id: `${p}menu`, title: "🏠 Menu" }, { id: `${p}settings`, title: "⚙️ Settings" }] }] }) }]
+            : [quickButton("🏠 Menu", "menu"), quickButton("⚙️ Settings", "settings")];
+        return await sendInteractive(sock, jid, await prepareImage(sock, CONFIG.MENU_IMAGE), text, buttons);
+    } catch (err) {
+        console.log("[THEME]", err?.message || err);
+        return plain();
+    }
 }
 
 function enableThemedReplies(sock) {
@@ -1717,8 +1758,12 @@ function enableThemedReplies(sock) {
     const send = sock.sendMessage.bind(sock);
     sock.sendMessage = (jid, content, options) => {
         const cmd = replyContext.getStore();
-        if (cmd && typeof content?.text === "string") content = { ...content, text: themeReply(cmd, content.text) };
-        return send(jid, content, options);
+        if (content?.themed) {
+            const { themed, ...rest } = content;
+            return send(jid, rest, options);
+        }
+        if (!cmd || typeof content?.text !== "string" || content.text.includes("```")) return send(jid, content, options);
+        return sendThemedReply(sock, send, cmd, jid, content, options);
     };
 }
 
