@@ -30,6 +30,7 @@ import {
     decryptPollVote,
     prepareWAMessageMedia,
     proto,
+    generateWAMessageFromContent,
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
@@ -1205,7 +1206,14 @@ async function handleAntiDelete(sock, msg) {
     if ((scope === "pm" || scope === "no-gm") && group) return;
     if ((scope === "gm" || scope === "no-pm") && !group) return;
     const me = dest === "p" ? normalizeJid(sock.user?.id || "") : dest === "g" ? jid : dest;
-    await sock.sendMessage(me, { forward: old, force: true });
+    // "Forwarded" label shivay, delete zalelya msg la reply mhanun
+    let content = proto.Message.decode(proto.Message.encode(unwrapMessageNode(old.message)).finish());
+    if (content.conversation) content = proto.Message.fromObject({ extendedTextMessage: { text: content.conversation } });
+    const type = Object.keys(content).find((k) => k !== "messageContextInfo" && k !== "senderKeyDistributionMessage" && content[k]);
+    if (!type) return;
+    if (content[type].contextInfo) content[type].contextInfo = null; // juna forward / reply tag kadha
+    const out = generateWAMessageFromContent(me, { [type]: content[type] }, { userJid: sock.user?.id, quoted: old });
+    await sock.relayMessage(me, out.message, { messageId: out.key.id });
 }
 
 function box(title, lines) {
