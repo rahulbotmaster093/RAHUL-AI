@@ -2413,6 +2413,7 @@ async function sendCanvasMenu(sock, jid, userName) {
     return sock.sendMessage(jid, {
         image: CANVAS_MENU_IMAGE,
         caption: canvasMenuCaption(userName),
+        mimetype: "image/png",
     });
 }
 async function sendThemedMenu(sock, jid, userName) {
