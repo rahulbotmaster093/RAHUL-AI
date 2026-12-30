@@ -1205,8 +1205,6 @@ async function handleAntiDelete(sock, msg) {
     if ((scope === "pm" || scope === "no-gm") && group) return;
     if ((scope === "gm" || scope === "no-pm") && !group) return;
     const me = dest === "p" ? normalizeJid(sock.user?.id || "") : dest === "g" ? jid : dest;
-    const sender = String(old.key.participant || jid).split(/[:@]/)[0];
-    await sock.sendMessage(me, { text: `🗑️ *Deleted message*\n👤 ${old.pushName || sender} (${sender})\n💬 ${jid.endsWith("@g.us") ? "Group" : "Private chat"}` });
     await sock.sendMessage(me, { forward: old, force: true });
 }
 
