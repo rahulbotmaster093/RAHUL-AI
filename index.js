@@ -162,7 +162,7 @@ const DEFAULT_SETTINGS = {
     autoread: false,
     afk: "",
     autoupdate: true,
-    antidelete: false,
+    antiDelete: "off",
     menutable: false,
     menuTheme: "canvas",
     autobgm: false,
@@ -470,7 +470,7 @@ function menuSections() {
             row("translate", "Translate text"), row("password", "Random password"), row("bmi", "BMI calculator"),
             row("age", "Age calculator"), row("emojimix", "Emoji combo"), row("sticker", "Image to sticker"), row("toimg", "Sticker to image"), row("weather", "City weather"), row("wiki", "Wikipedia"), row("define", "Word meaning"), row("remind", "Reminder"), row("poll", "Create poll"), row("groupinfo", "Group details"), row("afk", "Away reply"), row("autoread on", "Auto read"), row("autobgm on", "Music with commands"), row("autovoice on", "Voice reply to greetings"),
             row("stats", "Bot stats"), row("pair", "Pairing code"), row("creact", "Channel react"),
-            row("update", "GitHub update"), row("update now", "Update install"), row("clear", "Delete all chats"), row("antidelete on", "Show deleted messages"), row("antidelete off", "Antidelete off"), row("autoping on", "Ping style changes every time"), row("autoping off", "Fixed ping style"), row("restart", "Restart bot"),
+            row("update", "GitHub update"), row("update now", "Update install"), row("clear", "Delete all chats"), row("delete p", "Deleted messages to me"), row("delete g", "Deleted messages in same chat"), row("delete off", "Antidelete off"), row("autoping on", "Ping style changes every time"), row("autoping off", "Fixed ping style"), row("restart", "Restart bot"),
         ] },
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("ping3", "Neon diagnostics"),
@@ -1197,10 +1197,14 @@ async function handleAntiDelete(sock, msg) {
         if (messageStore.size > 1000) messageStore.delete(messageStore.keys().next().value);
         return;
     }
-    if (!settings.antidelete || msg.key.fromMe || !(info.type === 0 || info.type === "REVOKE")) return;
+    const [dest = "off", scope = ""] = String(settings.antiDelete || "off").split(" ");
+    if (dest === "off" || msg.key.fromMe || !(info.type === 0 || info.type === "REVOKE")) return;
     const old = messageStore.get(`${jid}|${info.key?.id}`);
     if (!old || old.key.fromMe) return;
-    const me = normalizeJid(sock.user?.id || "");
+    const group = jid.endsWith("@g.us");
+    if ((scope === "pm" || scope === "no-gm") && group) return;
+    if ((scope === "gm" || scope === "no-pm") && !group) return;
+    const me = dest === "p" ? normalizeJid(sock.user?.id || "") : dest === "g" ? jid : dest;
     const sender = String(old.key.participant || jid).split(/[:@]/)[0];
     await sock.sendMessage(me, { text: `🗑️ *Deleted message*\n👤 ${old.pushName || sender} (${sender})\n💬 ${jid.endsWith("@g.us") ? "Group" : "Private chat"}` });
     await sock.sendMessage(me, { forward: old, force: true });
@@ -1279,7 +1283,7 @@ function buildMenu2() {
             ["alive", "Alive status + image"], ["repo / listcmd", "Repo link & command list"],
             ["autoping on|off", "Changing ping styles"], ["autoread on|off", "Mark messages read"], ["menu3", "Tap to run menu"],
             ["sticker / toimg", "Image and sticker"], ["weather / wiki / define", "Lookups"], ["remind / poll / groupinfo / afk", "Utilities"], ["menutable on|off", "Table menu"], ["menuimg default|multi", "Card images"],
-            ["update now / autoupdate on|off", "Updates"], ["clear", "Delete all chats"], ["antidelete on|off", "Deleted messages"], ["settings", "Live ON/OFF toggles"],
+            ["update now / autoupdate on|off", "Updates"], ["clear", "Delete all chats"], ["delete p|g|jid|off", "Deleted messages"], ["settings", "Live ON/OFF toggles"],
             ["setprefix / setimg / setaliveimg / setping", "Customize bot"],
             ["ping / ping2 / ping3 / stats / uptime / sysinfo / time", "Diagnostics"],
             ["creact <link> [emoji]", "Channel react"], ["update / restart", "Repo & restart"],
@@ -1307,7 +1311,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "antidelete on/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2533,7 +2537,7 @@ const KNOWN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
-    "repo", "listcmd", "autoupdate", "antidelete", "clear", "menuimg", "menu3", "autoping", "autoread",
+    "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
     "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
     "play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb",
@@ -2709,7 +2713,7 @@ const ADMIN_COMMANDS = new Set([
     "setup",
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
-    "autoping", "autoread", "autoupdate", "antidelete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
+    "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -3392,6 +3396,28 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     break;
                 }
                 case "status": { await reply("📸 Reply to a status with *send*, *sent* or *give*."); break; }
+                case "delete": {
+                    if (isExtra) return reply("❌ Owner only command.");
+                    const usage = `Usage: ${dp()}delete p | g | <number/group jid> | off\nScope (optional): pm | gm | no-pm | no-gm\nNow: ${settings.antiDelete}`;
+                    let dest = (args[0] || "").toLowerCase();
+                    const scope = (args[1] || "").toLowerCase();
+                    if (dest === "false") dest = "off";
+                    if (scope && !["pm", "gm", "no-pm", "no-gm"].includes(scope)) return reply(usage);
+                    if (!["p", "g", "off"].includes(dest)) {
+                        if (/^[\d-]+@g\.us$/.test(dest)) {
+                            try { await sock.groupMetadata(dest); } catch { return reply("❌ Invalid JID"); }
+                        } else if (/^\+?\d{8,15}(@s\.whatsapp\.net)?$/.test(dest)) {
+                            const found = await sock.onWhatsApp(dest.replace(/\D/g, "")).catch(() => []);
+                            if (!found?.[0]?.exists) return reply("❌ Invalid JID");
+                            dest = found[0].jid;
+                        } else return reply(usage);
+                    }
+                    settings.antiDelete = dest === "off" ? "off" : `${dest} ${scope}`.trim();
+                    saveSettings(settings);
+                    const where = dest === "p" ? "your own chat" : dest === "g" ? "the same chat" : dest;
+                    await reply(dest === "off" ? "✅ Antidelete is OFF" : `✅ Deleted messages will be sent to ${where}${scope ? ` (${scope})` : ""}`);
+                    break;
+                }
                 case "mp3": {
                     const quotedVideo = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage || msg.message?.videoMessage;
                     if (!quotedVideo) return reply(`Reply to a video with mp3`);
@@ -3430,7 +3456,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "autodl":
                 case "autoping":
                 case "autoread":
-                case "antidelete":
                 case "autoupdate": {
                     const stateArg = (args[0] || "").toLowerCase();
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${cmd} on | off`);
