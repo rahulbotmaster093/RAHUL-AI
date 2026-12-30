@@ -3257,6 +3257,141 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${done} chats deleted.${failed ? `\n❌ ${failed} failed: ${error}` : ""}` }).catch(() => {});
                     break;
                 }
+                case "restart": { await reply(`♻️ Restarting *${CONFIG.BOT_NAME}*...`); shutdown(); break; }
+                case "uptime": { await reply(`⏱ *${CONFIG.BOT_NAME} Uptime:* ${formatUptime(Date.now() - startTime)}`); break; }
+                case "sysinfo": {
+                    const mb = (b) => (b / 1024 / 1024).toFixed(1);
+                    await reply(`🖥️ *${CONFIG.BOT_NAME} SYSINFO*\n• Platform: ${os.platform()} (${os.arch()})\n• CPUs: ${os.cpus().length}\n• RAM: ${mb(os.totalmem() - os.freemem())} / ${mb(os.totalmem())} MB\n• Node: ${process.version}`);
+                    break;
+                }
+                case "stats": {
+                    const mb = (b) => (b / 1024 / 1024).toFixed(1);
+                    await reply(`📊 *${CONFIG.BOT_NAME} STATS*\n• Users: ${knownUsers.size}\n• Extra Sessions: ${extraSockets.size}\n• RSS: ${mb(process.memoryUsage().rss)} MB\n• Uptime: ${formatUptime(Date.now() - startTime)}`);
+                    break;
+                }
+                case "time": {
+                    await reply(`🕒 *Time:* ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`);
+                    break;
+                }
+                case "owner": { await reply(`👑 *Owner:* ${CONFIG.OWNER_NAME}\n📱 *Number:* ${CONFIG.OWNER_NUMBER || "Not set"}\n🤖 *Bot:* ${CONFIG.BOT_NAME}`); break; }
+                case "jid": { await reply(`🆔 *Chat JID:* \`${remoteJid}\`\n👤 *Sender:* \`${senderJid}\``); break; }
+                case "broadcast": {
+                    if (!isOwner) return reply("❌ Owner only command.");
+                    if (!query) return reply(`Usage: broadcast <message>`);
+                    let sentCount = 0;
+                    for (const jid of knownUsers) {
+                        if (!jid || jid.endsWith("@broadcast")) continue;
+                        try { await sock.sendMessage(jid, { text: `📢 *${CONFIG.BOT_NAME} BROADCAST*\n\n${query}` }); sentCount += 1; } catch {}
+                    }
+                    await reply(`✅ Broadcast sent to *${sentCount}* users.`);
+                    break;
+                }
+                case "changecaption": {
+                    if (!query) return reply(`Usage: ${dp()}changecaption <caption>\nTo clear: ${dp()}changecaption clear`);
+                    settings.statusCaption = /^clear$/i.test(query) ? "" : query;
+                    saveSettings(settings);
+                                    await reply(settings.statusCaption ? "✅ Status sender caption saved." : "✅ Status sender caption cleared.");
+                    break;
+                }
+                case "setprefix": {
+                    const nextPrefix = (args[0] || "").trim();
+                    if (/^false$/i.test(nextPrefix)) {
+                        settings.noprefix = true;
+                        saveSettings(settings);
+                        await reply(`${storageStatus()}\n✅ No-prefix mode is ON. Saved prefix \`${CONFIG.PREFIX}\` is unchanged. Use \`setprefix <symbol>\` to change it.`);
+                        break;
+                    }
+                    if (!/^[^\p{L}\p{N}\s]{1,5}$/u.test(nextPrefix)) return reply("Usage: setprefix <symbol> | setprefix false\nExample: setprefix . , * & ^ ; ? @ ! × + / _ > [ ]");
+                    CONFIG.PREFIX = nextPrefix; settings.prefix = nextPrefix; settings.noprefix = false; saveSettings(settings);
+                    await reply(`${storageStatus()}\n✅ Prefix set: \`${nextPrefix}\`\nNow type: \`${nextPrefix}menu\`\nTo use commands without prefix: setprefix false`);
+                    break;
+                }
+                case "noprefix": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(stateArg)) return reply(`Usage: noprefix on | off`);
+                    settings.noprefix = stateArg === "on"; saveSettings(settings);
+                    await reply(`✅ No-prefix mode is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+                case "setimg": {
+                    const directUrl = extractFirstUrl(query);
+                    if (directUrl) { settings.menuImage = directUrl; settings.tableImage = directUrl; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Menu image updated:\n${directUrl}`); break; }
+                    const media = await downloadQuotedOrCurrentBuffer(msg);
+                    if (!media?.buffer) return reply(`Usage: setimg <image_url> (or reply to an image)`);
+                    const res = await fetch("https://sam-cdn.zone.id/upload", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: media.buffer });
+                    const data = await res.json().catch(() => ({}));
+                    const uploadUrl = typeof data.upload === "string" ? data.upload : data.upload?.url;
+                    if (!res.ok || !data?.success || !uploadUrl) return reply("❌ setimg failed.");
+                    settings.menuImage = uploadUrl; settings.tableImage = uploadUrl; saveSettings(settings); syncConfigFromSettings();
+                    await reply(`✅ Menu image uploaded & updated:\n${uploadUrl}`);
+                    break;
+                }
+                case "setup": { await runSetup(sock, remoteJid, msg, query); break; }
+                case "botname": { if (!query) return reply(`Usage: botname <name>`); settings.botName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Bot name updated to *${CONFIG.BOT_NAME}*`); break; }
+                case "ownername": { if (!query) return reply(`Usage: ownername <name>`); settings.ownerName = query; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner name updated to *${CONFIG.OWNER_NAME}*`); break; }
+                case "setowner":
+                case "setownernumber": { const ctx = msg.message?.extendedTextMessage?.contextInfo; let digits = query.replace(/\D/g, "") || String(ctx?.mentionedJid?.[0] || ctx?.participant || "").split(/[:@]/)[0]; if (digits.length === 10) digits = `91${digits}`; if (digits.length < 7) return reply(`Usage: ${cmd} 919356730236 (or reply to the person's message)`); settings.ownerNumber = digits; saveSettings(settings); syncConfigFromSettings(); await reply(`✅ Owner number updated to *${CONFIG.OWNER_NUMBER}*`); break; }
+                case "tourl":
+                case "upload":
+                case "geturl":
+                case "uguu": {
+                    try {
+                        const media = await downloadQuotedOrCurrentBuffer(msg);
+                        if (!media?.buffer) { await reply(`❌ Reply to an image, video, or audio with tourl`); break; }
+                        const uploaded = await uploadToUrl(media);
+                        await reply(`✅ *URL:* ${uploaded.url}${uploaded.note ? `\n⚠️ ${uploaded.note}` : ""}`);
+                    } catch (err) { await reply(`❌ Upload failed: ${err?.message || "error"}`); }
+                    break;
+                }
+                case "menu": { await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menutheme": {
+                    const rawTheme = (args[0] || "").toLowerCase();
+                    const requestedTheme = (rawTheme === "new" || rawTheme === "nova") ? "canvas" : rawTheme;
+                    const theme = requestedTheme === "simple" && ["1", "2"].includes(args[1])
+                        ? `simple${args[1]}`
+                        : requestedTheme.replace(/menu$/, "");
+                    if (!MENU_THEMES[theme]) return reply(`🎨 Current: *${currentMenuTheme()}*\n\n${Object.entries(MENU_THEMES).map(([k, v]) => `${dp()}menutheme ${k} - ${v}`).join("\n")}`);
+                    settings.menuTheme = theme; settings.menutable = false; saveSettings(settings);
+                    await reply(`✅ Menu theme: *${MENU_THEMES[theme]}*. Send ${dp()}menu`);
+                    break;
+                }
+                case "menu2": { await sendMenu2Dash(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menu3": { await sendMenu3(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menulist": { await sendMenu2List(sock, remoteJid, msg.pushName || senderJid.split("@")[0]); break; }
+                case "menuimg": {
+                    let mode = (args[0] || "").toLowerCase();
+                    if (mode === "defalut") mode = "default";
+                    if (!["default", "multi"].includes(mode)) return reply(`Usage: ${dp()}menuimg default | multi`);
+                    settings.menuImageMode = mode; saveSettings(settings);
+                    await reply(mode === "default" ? "✅ *One image* on all cards (change it with setimg)" : "✅ A *different image* on every card");
+                    break;
+                }
+                case "menutable": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    if (["on", "off"].includes(stateArg)) {
+                        settings.menutable = false; settings.menuTheme = stateArg === "on" ? "canvas" : "card"; saveSettings(settings);
+                        await reply(`✅ Menu theme set to *${stateArg === "on" ? MENU_THEMES.canvas : MENU_THEMES.card}* — send *${dp()}menu*`);
+                        break;
+                    }
+                    await sendThemedMenu(sock, remoteJid, msg.pushName || senderJid.split("@")[0]);
+                    break;
+                }
+                case "cat": {
+                    const cats = allCategories();
+                    const c = cats[Number(args[0]) - 1];
+                    if (!c) return reply(`Usage: ${dp()}cat 1-${cats.length}`);
+                    await reply(menu2CardText(c.title, c.list));
+                    break;
+                }
+                case "btnmode": {
+                    const stateArg = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(stateArg)) return reply(`Usage: btnmode on | off`);
+                    settings.buttons = stateArg === "on"; saveSettings(settings);
+                    if (settings.buttons) await sendPollButtons(sock, remoteJid, menuButtons(), `✅ Buttons ON\n\n${menuTitle(1)}`);
+                    else await reply(`✅ Buttons *OFF*`);
+                    break;
+                }
+                case "status": { await reply("📸 Reply to a status with *send*, *sent* or *give*."); break; }
                 case "mp3": {
                     const quotedVideo = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage || msg.message?.videoMessage;
                     if (!quotedVideo) return reply(`Reply to a video with mp3`);
