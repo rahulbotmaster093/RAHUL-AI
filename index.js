@@ -32,9 +32,9 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.4.1";
+const BOT_RELEASE = "V1.4.3";
 const CHANGELOG = [
-    "Canvas table menu is now drawn live with your name",
+    "Menu is now a native WhatsApp table (no photo)",
     "New YTDL API added for video, song and AutoDL",
     "Video 'broken file' error fixed",
     "All existing commands retained",
@@ -2410,93 +2410,62 @@ async function sendSimple1Menu(sock, jid) {
     return sock.sendMessage(jid, { text: `🤖 *RAHUL AI*\n\n${commandList}` });
 }
 
-// ===================== CANVAS TABLE MENU (drawn live, no fixed image) =====================
+// ===================== CANVAS TABLE MENU (native WhatsApp table, no image) =====================
 const CANVAS_MENU_COLUMNS = [
     ["GENERAL", ["menu", "menutheme", "menu2", "menu3", "allcmd", "listcmd", "list2", "alive", "status", "repo", "owner", "jid", "uptime", "setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping"]],
     ["CMD", ["play", "ytplay", "song", "music", "video", "ytmp3", "ytmp4", "ymp4", "fb", "yts2", "image", "logo", "chatbot", "translate", "tr", "weather", "wiki", "define", "mp3", "tts", "tourl", "upload"]],
 ];
 
-let canvasLib = null;
-async function loadCanvasLib() {
-    if (canvasLib) return canvasLib;
-    const lib = await import("@napi-rs/canvas");
-    // bundled fonts: Render has no system fonts to rely on
-    for (const [file, family] of [["DejaVuSans.ttf", "RahulMenu"], ["DejaVuSans-Bold.ttf", "RahulMenuBold"]]) {
-        lib.GlobalFonts.registerFromPath(require.resolve(`dejavu-fonts-ttf/ttf/${file}`), family);
+// native WhatsApp table (same rich format Meta AI replies use): a real table, not a photo
+function buildTableMessage(userName) {
+    const [[leftTitle, left], [rightTitle, right]] = CANVAS_MENU_COLUMNS;
+    const rows = [{ items: [leftTitle, rightTitle], isHeading: true }];
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+        rows.push({ items: [left[i] ? `• ${left[i]}` : "", right[i] ? `• ${right[i]}` : ""] });
     }
-    return (canvasLib = lib);
-}
-
-async function drawCanvasMenu(userName) {
-    const { createCanvas } = await loadCanvasLib();
-    const W = 920, H = 1360;
-    const canvas = createCanvas(W, H);
-    const ctx = canvas.getContext("2d");
-    const box = (x, y, w, h, r, fill, stroke, line = 2) => {
-        ctx.beginPath();
-        ctx.roundRect(x, y, w, h, r);
-        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = line; ctx.stroke(); }
+    const header = `*${CONFIG.BOT_NAME}*\nCOMMAND MENU\nUser: ${userName || "User"} | Mode: ${String(settings.mode || "public").toUpperCase()} | Prefix: ${dp() || "off"}`;
+    const footer = `Type ${dp()}menu2 for full list • Powered by ${CONFIG.OWNER_NAME}`;
+    const responseId = crypto.randomUUID();
+    const section = (primitive) => ({ view_model: { primitive, __typename: "GenAISingleLayoutViewModel" } });
+    const text = (value) => section({ text: value, __typename: "GenAIMarkdownTextUXPrimitive" });
+    const sections = [
+        text(header),
+        section({ rows: rows.map((r) => ({ is_header: !!r.isHeading, cells: r.items, markdown_cells: r.items.map((t) => ({ text: t })) })), __typename: "GenATableUXPrimitive" }),
+        text(footer),
+    ];
+    return {
+        messageContextInfo: {
+            deviceListMetadata: {},
+            deviceListMetadataVersion: 2,
+            messageSecret: crypto.randomBytes(32),
+            botMetadata: { messageDisclaimerText: "", botResponseId: responseId },
+        },
+        botForwardedMessage: {
+            message: {
+                richResponseMessage: {
+                    messageType: 1,
+                    submessages: [
+                        { messageType: 2, messageText: header },
+                        { messageType: 4, tableMetadata: { title: "", rows } },
+                        { messageType: 2, messageText: footer },
+                    ],
+                    unifiedResponse: { data: Buffer.from(JSON.stringify({ response_id: responseId, sections })) },
+                    contextInfo: {
+                        forwardingScore: 1,
+                        isForwarded: true,
+                        forwardedAiBotMessageInfo: { botJid: "867051314767696@bot" },
+                        forwardOrigin: 4,
+                    },
+                },
+            },
+        },
     };
-    const write = (text, x, y, size, color, bold = false, align = "center") => {
-        ctx.font = `${size}px ${bold ? "RahulMenuBold" : "RahulMenu"}`;
-        ctx.fillStyle = color;
-        ctx.textAlign = align;
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, x, y);
-    };
-
-    // background with soft corner circles
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, "#0c0c0e");
-    bg.addColorStop(1, "#1d1d20");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "rgba(255,255,255,0.025)";
-    for (const [x, y] of [[40, 40], [880, 170], [80, H - 80], [840, H - 100]]) {
-        ctx.beginPath();
-        ctx.arc(x, y, 160, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
-    // outer card and header
-    box(46, 46, 828, 1250, 28, "#131217", "#77767f", 3);
-    write("RAHUL AI", W / 2, 106, 46, "#ffffff", true);
-    write("COMMAND MENU", W / 2, 152, 22, "#c2c1c8", true);
-    ctx.fillStyle = "#66656d";
-    ctx.fillRect(220, 178, 481, 2);
-    const name = String(userName || "").replace(/[^\u0020-\u024F]/g, "").trim().slice(0, 18) || "User";
-    write(`User: ${name}   |   Mode: ${String(settings.mode || "public").toUpperCase()}   |   Prefix: ${dp() || "off"}`, W / 2, 210, 20, "#d6d5db");
-
-    // table
-    const left = 86, top = 251, width = 749, half = width / 2, head = 51, row = 44;
-    const rows = Math.max(...CANVAS_MENU_COLUMNS.map(([, list]) => list.length));
-    const height = head + rows * row;
-    ctx.save();
-    box(left, top, width, height, 12);
-    ctx.clip();
-    ctx.fillStyle = "#38383e";
-    ctx.fillRect(left, top, width, head);
-    for (let i = 0; i < rows; i++) {
-        ctx.fillStyle = i % 2 ? "#151419" : "#1d1c22";
-        ctx.fillRect(left, top + head + i * row, width, row);
-    }
-    ctx.restore();
-    CANVAS_MENU_COLUMNS.forEach(([title, list], c) => {
-        const x = left + c * half;
-        write(title, x + half / 2, top + head / 2, 24, "#ffffff", true);
-        list.forEach((cmd, i) => write(`• ${cmd}`, x + 22, top + head + i * row + row / 2, 20, "#f1f0f4", false, "left"));
-    });
-    box(left, top, width, height, 12, null, "#8e8d96");
-    ctx.fillStyle = "#8e8d96";
-    ctx.fillRect(left + half - 1, top, 2, height);
-
-    write(`Type ${dp()}menu2 for full list  •  Powered by ${CONFIG.OWNER_NAME}`, W / 2, 1328, 18, "#9a99a1");
-    return canvas.toBuffer("image/png");
 }
 
 async function sendCanvasMenu(sock, jid, userName) {
-    return sock.sendMessage(jid, { image: await drawCanvasMenu(userName), mimetype: "image/png" });
+    const messageId = crypto.randomBytes(10).toString("hex").toUpperCase();
+    await sock.relayMessage(jid, buildTableMessage(userName), { messageId });
+    return { key: { remoteJid: jid, id: messageId, fromMe: true } };
 }
 async function sendThemedMenu(sock, jid, userName) {
     const theme = currentMenuTheme();
