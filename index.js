@@ -32,9 +32,9 @@ import {
 } from "@whiskeysockets/baileys";
 
 // shown on WhatsApp after an update is deployed (edit this with every change)
-const BOT_RELEASE = "V1.4.9";
+const BOT_RELEASE = "V1.4.10";
 const CHANGELOG = [
-    "Menu photo preview fixed; setimg changes it",
+    "Menu photo shows the full banner; footer removed",
     "New YTDL API added for video, song and AutoDL",
     "Video 'broken file' error fixed",
     "All existing commands retained",
@@ -2466,15 +2466,19 @@ async function uploadPlainImage(sock, body) {
     throw lastError;
 }
 
-// JPEG copy no wider than maxWidth: the chat preview stays blank for heavy pictures
-async function resizedJpeg(buffer, maxWidth, quality) {
+// square JPEG: WhatsApp crops this picture to a square, so fit the whole banner inside one
+async function squareJpeg(buffer, maxSide, quality) {
     try {
         const { loadImage, createCanvas } = await import("@napi-rs/canvas");
         const img = await loadImage(buffer);
-        const width = Math.min(maxWidth, img.width);
-        const height = Math.round((img.height * width) / img.width);
-        const canvas = createCanvas(width, height);
-        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+        const side = Math.min(maxSide, Math.max(img.width, img.height));
+        const canvas = createCanvas(side, side);
+        const ctx = canvas.getContext("2d");
+        const draw = (scale) => ctx.drawImage(img, (side - img.width * scale) / 2, (side - img.height * scale) / 2, img.width * scale, img.height * scale);
+        draw(Math.max(side / img.width, side / img.height)); // enlarged copy fills the empty space
+        ctx.fillStyle = "rgba(0,0,0,0.7)";
+        ctx.fillRect(0, 0, side, side);
+        draw(Math.min(side / img.width, side / img.height)); // full picture, nothing cut off
         return canvas.toBuffer("image/jpeg", quality);
     } catch (err) {
         console.log("[MENUTHEME] resize:", err?.message || err);
@@ -2488,8 +2492,8 @@ async function uploadTableImage(sock) {
     const res = await fetch(source, { signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(`menu image HTTP ${res.status}`);
     const body = Buffer.from(await res.arrayBuffer());
-    const preview = await uploadPlainImage(sock, await resizedJpeg(body, 600, 85));
-    const full = await uploadPlainImage(sock, await resizedJpeg(body, 2048, 92));
+    const preview = await uploadPlainImage(sock, await squareJpeg(body, 600, 88));
+    const full = await uploadPlainImage(sock, await squareJpeg(body, 1600, 92));
     tableImageCache = { source, image: { preview, full }, at: Date.now() };
     return tableImageCache.image;
 }
@@ -2505,7 +2509,6 @@ function buildTableMessage(userName, image) {
         image && { messageType: 3, imageMetadata: { imageUrl: { imagePreviewUrl: image.preview, imageHighResUrl: image.full }, imageText: "photo", alignment: 2 } },
         { messageType: 2, messageText: header },
         ...tables,
-        { messageType: 2, messageText: `_Send ${dp()}menu2 for the full list._` },
     ].filter(Boolean);
     return {
         messageContextInfo: { messageSecret: crypto.randomBytes(32), deviceListMetadataVersion: 2 },
