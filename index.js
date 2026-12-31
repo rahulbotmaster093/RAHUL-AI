@@ -3153,16 +3153,22 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "fullpp": {
                     const media = await downloadQuotedOrCurrentBuffer(msg);
                     if (!media?.buffer || !media.mimetype.startsWith("image/")) return reply(`Image la reply karun ${dp()}fullpp type kara.`);
-                    const jpg = await ffmpegConvert(media.buffer, "jpg", ["-vf", "scale=720:720:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "3"]);
-                    if (!jpg) return reply("❌ Image process zali nahi.");
-                    try {
-                        // crop na karta purna photo DP la lavto
-                        await sock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "set", xmlns: "w:profile:picture" }, content: [{ tag: "picture", attrs: { type: "image" }, content: jpg }] });
-                        await reply("✅ Full DP set zala.");
-                    } catch (err) {
-                        console.log("[FULLPP]", err?.message || err);
-                        await reply("❌ DP set karta aala nahi.");
+                    // crop na karta purna photo; server ne nakarla tar lahan size try karto
+                    let lastError = "image process zali nahi";
+                    let done = false;
+                    for (const [size, quality] of [[720, 4], [640, 6], [480, 8]]) {
+                        const jpg = await ffmpegConvert(media.buffer, "jpg", ["-vf", `scale=${size}:${size}:force_original_aspect_ratio=decrease,format=yuvj420p`, "-frames:v", "1", "-map_metadata", "-1", "-q:v", String(quality)]);
+                        if (!jpg) continue;
+                        try {
+                            await sock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "set", xmlns: "w:profile:picture" }, content: [{ tag: "picture", attrs: { type: "image" }, content: jpg }] });
+                            done = true;
+                            break;
+                        } catch (err) {
+                            lastError = err?.message || String(err);
+                            console.log("[FULLPP]", size, lastError, err?.data || "");
+                        }
                     }
+                    await reply(done ? "✅ Full DP set zala." : `❌ DP set karta aala nahi.\nKaran: ${lastError}`);
                     break;
                 }
                 case "connect": {
