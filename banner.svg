@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050008"/>
+      <stop offset="45%" stop-color="#120008"/>
+      <stop offset="55%" stop-color="#000812"/>
+      <stop offset="100%" stop-color="#050008"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff003c" stop-opacity="0">
+        <animate attributeName="offset" values="-0.3;1" dur="2.2s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="12%" stop-color="#ff003c" stop-opacity="1">
+        <animate attributeName="offset" values="-0.18;1.12" dur="2.2s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="25%" stop-color="#7a00ff" stop-opacity="0.9">
+        <animate attributeName="offset" values="-0.05;1.25" dur="2.2s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="38%" stop-color="#00a2ff" stop-opacity="1">
+        <animate attributeName="offset" values="0.08;1.38" dur="2.2s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#00a2ff" stop-opacity="0">
+        <animate attributeName="offset" values="0.2;1.5" dur="2.2s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+    <linearGradient id="sweep2" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#00a2ff" stop-opacity="0">
+        <animate attributeName="offset" values="-0.3;1" dur="2.8s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="12%" stop-color="#00a2ff" stop-opacity="1">
+        <animate attributeName="offset" values="-0.18;1.12" dur="2.8s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="25%" stop-color="#7a00ff" stop-opacity="0.9">
+        <animate attributeName="offset" values="-0.05;1.25" dur="2.8s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="38%" stop-color="#ff003c" stop-opacity="1">
+        <animate attributeName="offset" values="0.08;1.38" dur="2.8s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#ff003c" stop-opacity="0">
+        <animate attributeName="offset" values="0.2;1.5" dur="2.8s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff1744"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#00a2ff"/>
+    </linearGradient>
+    <filter id="neonRed" x="-10%" y="-50%" width="120%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="neonBlue" x="-10%" y="-50%" width="120%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="textGlow" x="-5%" y="-30%" width="110%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-width="0.4" opacity="0.06"/>
+    </pattern>
+  </defs>
+
+  <!-- background -->
+  <rect width="1200" height="260" fill="url(#bg)"/>
+  <rect width="1200" height="260" fill="url(#grid)"/>
+
+  <!-- side glows -->
+  <ellipse cx="0" cy="130" rx="220" ry="120" fill="#ff003c" opacity="0.07">
+    <animate attributeName="opacity" values="0.05;0.12;0.05" dur="3s" repeatCount="indefinite"/>
+  </ellipse>
+  <ellipse cx="1200" cy="130" rx="220" ry="120" fill="#00a2ff" opacity="0.07">
+    <animate attributeName="opacity" values="0.12;0.05;0.12" dur="3s" repeatCount="indefinite"/>
+  </ellipse>
+
+  <!-- top edge line -->
+  <rect x="0" y="0" width="1200" height="3" fill="#1a0a10"/>
+  <rect x="0" y="0" width="1200" height="3" fill="url(#sweep)" filter="url(#neonRed)"/>
+  <!-- bottom edge line -->
+  <rect x="0" y="257" width="1200" height="3" fill="#0a101a"/>
+  <rect x="0" y="257" width="1200" height="3" fill="url(#sweep2)" filter="url(#neonBlue)"/>
+
+  <!-- corner brackets -->
+  <g stroke-width="2" fill="none" filter="url(#neonRed)">
+    <polyline points="30,55 30,25 60,25" stroke="#ff003c"/>
+    <polyline points="30,205 30,235 60,235" stroke="#ff003c"/>
+  </g>
+  <g stroke-width="2" fill="none" filter="url(#neonBlue)">
+    <polyline points="1170,55 1170,25 1140,25" stroke="#00a2ff"/>
+    <polyline points="1170,205 1170,235 1140,235" stroke="#00a2ff"/>
+  </g>
+
+  <!-- horizontal accent lines -->
+  <line x1="80" y1="78" x2="360" y2="78" stroke="#ff003c" stroke-width="1" opacity="0.5"/>
+  <line x1="840" y1="78" x2="1120" y2="78" stroke="#00a2ff" stroke-width="1" opacity="0.5"/>
+  <line x1="80" y1="190" x2="360" y2="190" stroke="#ff003c" stroke-width="1" opacity="0.5"/>
+  <line x1="840" y1="190" x2="1120" y2="190" stroke="#00a2ff" stroke-width="1" opacity="0.5"/>
+
+  <!-- small labels -->
+  <text x="82" y="68" font-family="monospace" font-size="11" fill="#ff003c" opacity="0.8" letter-spacing="4">SYS.ONLINE</text>
+  <text x="1045" y="68" font-family="monospace" font-size="11" fill="#00a2ff" opacity="0.8" letter-spacing="4">V2.0</text>
+  <text x="82" y="205" font-family="monospace" font-size="11" fill="#ff003c" opacity="0.7" letter-spacing="3">WHATSAPP // BAILEYS</text>
+  <text x="1005" y="205" font-family="monospace" font-size="11" fill="#00a2ff" opacity="0.7" letter-spacing="3">MULTI-SESSION</text>
+
+  <!-- main title glow layers -->
+  <text x="600" y="132" font-family="Arial Black, 'Arial Black', Impact, sans-serif" font-size="92" font-weight="900" text-anchor="middle" fill="#ff003c" opacity="0.15" filter="url(#textGlow)">RAHUL AI</text>
+  <text x="600" y="132" font-family="Arial Black, 'Arial Black', Impact, sans-serif" font-size="92" font-weight="900" text-anchor="middle" fill="none" stroke="url(#textGrad)" stroke-width="1.5" filter="url(#textGlow)">RAHUL AI</text>
+  <text x="600" y="132" font-family="Arial Black, 'Arial Black', Impact, sans-serif" font-size="92" font-weight="900" text-anchor="middle" fill="url(#textGrad)">RAHUL AI</text>
+  <text x="600" y="132" font-family="Arial Black, 'Arial Black', Impact, sans-serif" font-size="92" font-weight="900" text-anchor="middle" fill="none" stroke="#ffffff" stroke-width="0.5" opacity="0.35">RAHUL AI</text>
+
+  <!-- subtitle -->
+  <text x="600" y="172" font-family="monospace, 'Courier New'" font-size="18" text-anchor="middle" fill="#cfd8ff" letter-spacing="10" opacity="0.9">⚡ MULTI-SESSION WHATSAPP BOT ⚡</text>
+
+  <!-- moving scan line -->
+  <rect x="0" y="0" width="1200" height="2" fill="#ffffff" opacity="0.03">
+    <animate attributeName="y" values="0;260;0" dur="6s" repeatCount="indefinite"/>
+  </rect>
+
+  <!-- center bottom dot pulse -->
+  <circle cx="600" cy="235" r="4" fill="#ff003c">
+    <animate attributeName="fill" values="#ff003c;#00a2ff;#ff003c" dur="1.6s" repeatCount="indefinite"/>
+    <animate attributeName="r" values="3;5;3" dur="1.6s" repeatCount="indefinite"/>
+  </circle>
+  <line x1="520" y1="235" x2="585" y2="235" stroke="#ff003c" stroke-width="1" opacity="0.7"/>
+  <line x1="615" y1="235" x2="680" y2="235" stroke="#00a2ff" stroke-width="1" opacity="0.7"/>
+</svg>
