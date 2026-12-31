@@ -5,6 +5,9 @@
 <br/>
 <img src="https://sam-cdn.zone.id/files/004V5RZw8w.jpg" width="560" alt="RAHUL AI"/>
 
+<br/>
+<img src="edge.svg" width="100%" alt=""/>
+
 <br/><br/>
 
 <a href="https://rahul-ai-pair.onrender.com/">
