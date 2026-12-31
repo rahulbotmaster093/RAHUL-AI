@@ -1,63 +1,126 @@
-<svg width="900" height="260" viewBox="0 0 900 260" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">RAHUL AI — Control Deck</title>
+  <desc id="desc">A red and cyan neon control deck banner for the RAHUL AI WhatsApp bot.</desc>
   <defs>
-    <linearGradient id="edgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ff1744">
-        <animate attributeName="stop-color" values="#ff1744;#2979ff;#ff1744" dur="3s" repeatCount="indefinite"/>
-      </stop>
-      <stop offset="50%" stop-color="#2979ff">
-        <animate attributeName="stop-color" values="#2979ff;#ff1744;#2979ff" dur="3s" repeatCount="indefinite"/>
-      </stop>
-      <stop offset="100%" stop-color="#ff1744">
-        <animate attributeName="stop-color" values="#ff1744;#2979ff;#ff1744" dur="3s" repeatCount="indefinite"/>
-      </stop>
+    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#080911"/>
+      <stop offset=".52" stop-color="#111522"/>
+      <stop offset="1" stop-color="#06151c"/>
     </linearGradient>
-
-    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#4fc3f7"/>
-      <stop offset="50%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#ff5252"/>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff2453"/>
+      <stop offset=".43" stop-color="#9b59ff"/>
+      <stop offset="1" stop-color="#18d5ff"/>
     </linearGradient>
-
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="6" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
+    <linearGradient id="titleFill" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff4268"/>
+      <stop offset=".47" stop-color="#f5f8ff"/>
+      <stop offset="1" stop-color="#53dcff"/>
+    </linearGradient>
+    <linearGradient id="lightBeam" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff2453" stop-opacity="0"/>
+      <stop offset=".22" stop-color="#ff2453"/>
+      <stop offset=".52" stop-color="#9b59ff"/>
+      <stop offset=".82" stop-color="#18d5ff"/>
+      <stop offset="1" stop-color="#18d5ff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="auraR">
+      <stop stop-color="#ff174d" stop-opacity=".23"/>
+      <stop offset="1" stop-color="#ff174d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auraB">
+      <stop stop-color="#00bfff" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#00bfff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="mesh" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#b5d8ff" stroke-opacity=".045"/>
+      <circle cx="1" cy="1" r="1" fill="#b5d8ff" fill-opacity=".16"/>
+    </pattern>
+    <filter id="halo" x="-50%" y="-150%" width="200%" height="400%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <clipPath id="clip"><rect x="12" y="12" width="1176" height="336" rx="28"/></clipPath>
   </defs>
 
-  <rect x="0" y="0" width="900" height="260" rx="18" fill="#060a14"/>
+  <rect width="1200" height="360" rx="30" fill="#03050a"/>
+  <g clip-path="url(#clip)">
+    <rect x="12" y="12" width="1176" height="336" rx="28" fill="url(#back)"/>
+    <rect x="12" y="12" width="1176" height="336" fill="url(#mesh)"/>
+    <ellipse cx="80" cy="175" rx="290" ry="250" fill="url(#auraR)"/>
+    <ellipse cx="1120" cy="175" rx="290" ry="250" fill="url(#auraB)"/>
 
-  <rect x="4" y="4" width="892" height="252" rx="16" fill="none"
-        stroke="url(#edgeGrad)" stroke-width="5" filter="url(#glow)">
-    <animate attributeName="stroke-width" values="5;8;5" dur="2s" repeatCount="indefinite"/>
+    <!-- circuit paths -->
+    <g fill="none" stroke-width="1.5" opacity=".5">
+      <path d="M44 126h152l35-35h105" stroke="#ff4268"/>
+      <path d="M44 144h112l25-25h82" stroke="#ff4268" opacity=".65"/>
+      <path d="M1156 126h-152l-35-35H864" stroke="#43d9ff"/>
+      <path d="M1156 144h-112l-25-25h-82" stroke="#43d9ff" opacity=".65"/>
+      <path d="M44 238h154l35 35h100" stroke="#ff4268" opacity=".62"/>
+      <path d="M1156 238h-154l-35 35H867" stroke="#43d9ff" opacity=".62"/>
+    </g>
+    <g filter="url(#halo)">
+      <circle cx="336" cy="91" r="3" fill="#ff4268"/>
+      <circle cx="864" cy="91" r="3" fill="#43d9ff"/>
+      <circle cx="333" cy="273" r="3" fill="#ff4268"/>
+      <circle cx="867" cy="273" r="3" fill="#43d9ff"/>
+    </g>
+
+    <!-- console header -->
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="48" y="57" fill="#eef3ff" font-size="12" font-weight="700" letter-spacing="2.2">RAHUL AI <tspan fill="#657187">/</tspan> CONTROL DECK</text>
+      <text x="48" y="76" fill="#718098" font-size="9" letter-spacing="2.1">WHATSAPP AUTOMATION SYSTEM</text>
+      <g transform="translate(1001 35)">
+        <rect width="148" height="34" rx="17" fill="#0b1b1a" stroke="#2b7d70" stroke-opacity=".8"/>
+        <circle cx="17" cy="17" r="4" fill="#4ef0bc">
+          <animate attributeName="opacity" values="1;.35;1" dur="1.8s" repeatCount="indefinite"/>
+        </circle>
+        <text x="31" y="21" fill="#b8ffe8" font-size="10" font-weight="700" letter-spacing="1.5">ONLINE</text>
+        <text x="92" y="21" fill="#72998f" font-size="9" letter-spacing="1">V2</text>
+      </g>
+    </g>
+
+    <!-- center mark -->
+    <g transform="translate(600 150)">
+      <circle r="91" fill="#111321" fill-opacity=".26" stroke="url(#rim)" stroke-opacity=".18" stroke-width="1"/>
+      <circle r="76" fill="none" stroke="#d6e9ff" stroke-opacity=".08" stroke-width="1" stroke-dasharray="2 10"/>
+      <circle r="63" fill="none" stroke="url(#rim)" stroke-opacity=".38" stroke-width="1.5" stroke-dasharray="48 26 12 34"/>
+      <path d="M-134 0H134" stroke="url(#lightBeam)" stroke-width="2" filter="url(#halo)"/>
+      <circle cx="-134" cy="0" r="3" fill="#ff4268"/>
+      <circle cx="134" cy="0" r="3" fill="#43d9ff"/>
+    </g>
+    <text x="600" y="163" text-anchor="middle" fill="#02040a" opacity=".75" font-family="Arial, Helvetica, sans-serif" font-size="88" font-weight="900" letter-spacing="2">RAHUL AI</text>
+    <text x="600" y="156" text-anchor="middle" fill="url(#titleFill)" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="900" letter-spacing="2">RAHUL AI</text>
+    <text x="600" y="195" text-anchor="middle" fill="#d7e2f3" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="600" letter-spacing="5">MULTI-SESSION WHATSAPP BOT</text>
+
+    <!-- feature chips -->
+    <g font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">
+      <g transform="translate(300 246)">
+        <rect width="184" height="42" rx="13" fill="#101522" stroke="#ff4268" stroke-opacity=".62"/>
+        <circle cx="20" cy="21" r="4" fill="#ff4268"/>
+        <text x="34" y="25" fill="#e5ebf7">MULTI-SESSION</text>
+      </g>
+      <g transform="translate(508 246)">
+        <rect width="184" height="42" rx="13" fill="#101522" stroke="#a96aff" stroke-opacity=".62"/>
+        <circle cx="20" cy="21" r="4" fill="#b77aff"/>
+        <text x="34" y="25" fill="#e5ebf7">AUTO STATUS</text>
+      </g>
+      <g transform="translate(716 246)">
+        <rect width="184" height="42" rx="13" fill="#101522" stroke="#43d9ff" stroke-opacity=".62"/>
+        <circle cx="20" cy="21" r="4" fill="#43d9ff"/>
+        <text x="34" y="25" fill="#e5ebf7">MEDIA TOOLS</text>
+      </g>
+    </g>
+
+    <path d="M15 319H1185" stroke="url(#lightBeam)" stroke-width="2" opacity=".85" filter="url(#halo)"/>
+    <rect x="16" y="13" width="4" height="334" fill="#ffffff" opacity=".12">
+      <animate attributeName="x" values="16;1180;16" dur="9s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+  <rect x="12.75" y="12.75" width="1174.5" height="334.5" rx="27.5" fill="none" stroke="url(#rim)" stroke-width="1.5" stroke-opacity=".9" stroke-dasharray="180 28 260 28">
+    <animate attributeName="stroke-dashoffset" values="0;496;0" dur="12s" repeatCount="indefinite"/>
   </rect>
-
-  <circle cx="60" cy="60" r="3" fill="#ff1744">
-    <animate attributeName="r" values="2;6;2" dur="1.6s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" repeatCount="indefinite"/>
-  </circle>
-  <circle cx="840" cy="200" r="3" fill="#2979ff">
-    <animate attributeName="r" values="2;6;2" dur="1.6s" begin="0.8s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" begin="0.8s" repeatCount="indefinite"/>
-  </circle>
-
-  <text x="450" y="118" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
-        font-size="72" font-weight="900" fill="url(#textGrad)" filter="url(#glow)" letter-spacing="4">
-    RAHUL AI
-    <animate attributeName="opacity" values="0.85;1;0.85" dur="2.4s" repeatCount="indefinite"/>
-  </text>
-
-  <text x="450" y="170" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
-        font-size="24" font-weight="bold" fill="#ffd740" letter-spacing="6">
-    POWERED BY RAHUL MASTER
-  </text>
-
-  <text x="450" y="210" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
-        font-size="20" fill="#90caf9" letter-spacing="2">
-    Owner: RAHUL MASTER &#8226; +919356730236
-  </text>
-
-  <line x1="40" y1="230" x2="860" y2="230" stroke="url(#edgeGrad)" stroke-width="2" filter="url(#glow)"/>
 </svg>
