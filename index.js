@@ -3319,11 +3319,23 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "listcmd": { await reply(buildListCmd()); break; }
                 case "list2": { await reply(buildListCmd2()); break; }
                 case "clear": {
-                    // Sagle chats delete hotat (parat yet nahit), mhanun fakt owner
                     if (isExtra || !isOwner) return reply("❌ Owner only command.");
                     if (query) break;
-                    const { done, failed, error } = await clearAllChats(sock);
-                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${done} chats deleted.${failed ? `\n❌ ${failed} failed: ${error}` : ""}` }).catch(() => {});
+                    const clearChat = () => sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
+                    try {
+                        try {
+                            await clearChat();
+                        } catch (e) {
+                            if (!/not synchronized/i.test(e?.message || "")) throw e;
+                            // app-state sync karun ek da parat try
+                            await sock.resyncAppState(["regular_high"], false);
+                            await clearChat();
+                        }
+                        await reply("Chat Cleared..");
+                    } catch (e) {
+                        console.log("[CLEAR]", e?.message || e);
+                        await reply("Failed to clear chat: " + (e?.message || e));
+                    }
                     break;
                 }
                 case "restart": { await reply(`♻️ Restarting *${CONFIG.BOT_NAME}*...`); shutdown(); break; }
