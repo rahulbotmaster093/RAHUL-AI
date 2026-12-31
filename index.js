@@ -168,6 +168,7 @@ const DEFAULT_SETTINGS = {
     menuTheme: "canvas",
     autobgm: false,
     autovoice: false,
+    commandReact: true,
     bgmUrl: "https://files.catbox.moe/ec3bbg.mp3",
     voiceUrl: "",
     menuImageMode: "multi",
@@ -1398,7 +1399,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "dl", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "commandreact on/off", "dl", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2646,7 +2647,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "dl", "block", "unblock", "tomp3",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "commandreact", "dl", "block", "unblock", "tomp3",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2826,7 +2827,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
-    "setvoice", "fullpp", "backup", "dl", "block", "unblock",
+    "setvoice", "fullpp", "backup", "commandreact", "dl", "block", "unblock",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -3208,7 +3209,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (ADMIN_COMMANDS.has(cmd) && !isAdmin) { if (!isExtra) await reply("❌ Owner only command."); continue; }
             if (cmd === "mode" && !isOwner) { if (!isExtra) await reply("❌ Owner only command."); continue; }
 
-            sock.sendMessage(remoteJid, { react: { text: commandReact(cmd), key: msg.key } }).catch(() => {});
+            if (settings.commandReact) sock.sendMessage(remoteJid, { react: { text: commandReact(cmd), key: msg.key } }).catch(() => {});
 
             if (settings.autobgm && cmd !== "autobgm" && cmd !== "autovoice") sendBgm(sock, remoteJid, msg);
 
@@ -3233,6 +3234,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const keep = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k === "prefix" || k === "noprefix" || JSON.stringify(v) !== JSON.stringify(BASE_SETTINGS[k])));
                     await reply("In Render → Environment, create a variable named BOT_SETTINGS and paste the whole message below as its value 👇");
                     await reply(JSON.stringify(keep));
+                    break;
+                }
+                case "commandreact": {
+                    const state = (args[0] || "").toLowerCase();
+                    if (!["on", "off"].includes(state)) return reply(`Usage: ${dp()}commandreact on | off`);
+                    settings.commandReact = state === "on"; saveSettings(settings);
+                    await reply(`✅ Command react is now *${state.toUpperCase()}*`);
                     break;
                 }
                 case "setvoice": {
@@ -3287,7 +3295,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "ping3": {
                     const t0 = Date.now();
-                    await sock.sendMessage(remoteJid, { react: { text: "🚀", key: msg.key } }).catch(() => {});
+                    if (settings.commandReact) await sock.sendMessage(remoteJid, { react: { text: "🚀", key: msg.key } }).catch(() => {});
                     const ms = Date.now() - t0;
                     await reply(`╭───🚀 *${CONFIG.BOT_NAME} PING3*\n│ ⚡ Speed   : *${ms}ms*\n│ ⏱ Uptime  : *${formatUptime(Date.now() - startTime)}*\n│ 💾 RSS RAM : *${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB*\n╰───────────────`);
                     break;
@@ -3624,7 +3632,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "tomp3": {
                     const media = await downloadQuotedOrCurrentBuffer(msg).catch(() => null);
                     if (!media?.buffer || !/^(audio|video)\//.test(media.mimetype)) return reply("Reply to an audio or video message to convert to MP3!");
-                    const react = (text) => sock.sendMessage(remoteJid, { react: { text, key: msg.key } }).catch(() => {});
+                    const react = async (text) => { if (settings.commandReact) await sock.sendMessage(remoteJid, { react: { text, key: msg.key } }).catch(() => {}); };
                     await react("⏳");
                     // optional: mp3 title | artist
                     const [title, artist] = query.split("|").map((x) => x.trim());
@@ -3656,7 +3664,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "allcmd": { await reply(buildMenu()); break; }
                 case "ping": {
                     const t0 = Date.now();
-                    await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
+                    if (settings.commandReact) await sock.sendMessage(remoteJid, { react: { text: "🏓", key: msg.key } }).catch(() => {});
                     await sendPing(sock, remoteJid, Date.now() - t0, true);
                     break;
                 }
