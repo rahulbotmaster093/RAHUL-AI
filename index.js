@@ -1317,7 +1317,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2540,7 +2540,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2720,6 +2720,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
+    "setvoice", "fullpp",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -2751,6 +2752,13 @@ const VOICE_LINES = [
     [/^(h+i+|h+e+y+|h+e+l+o+)$/, "Hiii! How are you?"],
     [/^bab(y+|u)$/, "Yes baby, tell me."],
 ];
+// setvoice: swatahcha audio ani trigger messages
+const voiceKey = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N} ]+/gu, " ").replace(/ +/g, " ").trim();
+function customVoiceFor(body) {
+    const text = voiceKey(body);
+    return text ? (settings.customVoices || []).find((v) => v.word === text) : undefined;
+}
+
 function voiceLineFor(body) {
     const text = String(body || "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/ +/g, " ").trim()
         .replace(/ (baby|dear|jaan|ji|bro|rahul)$/, "");
@@ -2832,7 +2840,7 @@ async function girlVoice(line) {
 }
 
 const voiceSentAt = new Map();
-async function sendAutoVoice(sock, jid, msg, line) {
+async function sendAutoVoice(sock, jid, msg, line, url = settings.voiceUrl) {
     // only blocks the same greeting repeated within 3 seconds
     const key = `${sessionUser(sock)}:${jid}:${line}`;
     if (Date.now() - (voiceSentAt.get(key) || 0) < 3000) return;
@@ -2840,7 +2848,7 @@ async function sendAutoVoice(sock, jid, msg, line) {
     voiceSentAt.set(key, Date.now());
     try {
         // own link if set ("autovoice set <link>"), else a rotating girl voice
-        const source = settings.voiceUrl ? await downloadSound(settings.voiceUrl) : await girlVoice(line);
+        const source = url ? await downloadSound(url) : await girlVoice(line);
         if (!source) throw new Error("no voice audio");
         const voice = await ffmpegConvert(source, "ogg", ["-vn", "-ac", "1", "-c:a", "libopus"]);
         await sock.sendMessage(jid, voice ? { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: source, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
@@ -3035,7 +3043,10 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             // greetings from others (or in your own "Message yourself" chat)
             if (settings.autovoice && /@(s\.whatsapp\.net|lid)$/.test(remoteJid)) {
                 const ownIds = [sock.user?.id, sock.user?.lid].map((j) => String(j || "").split(/[:@]/)[0]);
-                const line = (!msg.key.fromMe || ownIds.includes(remoteJid.split("@")[0])) && voiceLineFor(body);
+                const allowed = !msg.key.fromMe || ownIds.includes(remoteJid.split("@")[0]);
+                const custom = allowed && customVoiceFor(body);
+                if (custom) { sendAutoVoice(sock, remoteJid, msg, custom.word, custom.url); continue; }
+                const line = allowed && voiceLineFor(body);
                 if (line) { sendAutoVoice(sock, remoteJid, msg, line); continue; }
             }
 
@@ -3046,6 +3057,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (rescue) candidateText = rescue[1];
             // old menu buttons may still carry the previous prefix
             else if (fromMenu && !hasPrefix) candidateText = candidateText.replace(/^[^\p{L}\p{N}\s]+/u, "");
+            candidateText = candidateText.replace(/^setvoice\s*=\s*/i, "setvoice ");
             const [cmdRaw, ...args] = candidateText.split(/\s+/);
             let cmd = (cmdRaw || "").toLowerCase();
             if (cmd === "menu" && (args[0] === "2" || args[0] === "3")) cmd += args[0];
@@ -3108,6 +3120,37 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${dp()}${cmd} on | off | set <mp3 link>`);
                     settings[cmd] = stateArg === "on"; saveSettings(settings);
                     await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+                case "setvoice": {
+                    const list = settings.customVoices || [];
+                    if (args[0]?.toLowerCase() === "list") return reply(list.length ? list.map((v) => `🎤 ${v.word} → ${v.url}`).join("\n") : "Ekahi voice set nahi.");
+                    if (args[0]?.toLowerCase() === "del") {
+                        const word = voiceKey(args.slice(1).join(" "));
+                        settings.customVoices = list.filter((v) => v.word !== word); saveSettings(settings);
+                        return reply(list.length > settings.customVoices.length ? `✅ Voice kadhla: ${word}` : "Ha msg set nahi.");
+                    }
+                    const link = extractFirstUrl(query);
+                    const words = link ? query.replace(link, "").split(",").map(voiceKey).filter(Boolean) : [];
+                    if (!words.length) return reply(`Usage:\n${dp()}setvoice <mp3 url> hi, hello\n${dp()}setvoice list\n${dp()}setvoice del hi`);
+                    settings.customVoices = [...list.filter((v) => !words.includes(v.word)), ...words.map((word) => ({ word, url: link }))];
+                    saveSettings(settings);
+                    await reply(`✅ Voice saved: ${words.join(", ")}${settings.autovoice ? "" : `\nAata ${dp()}autovoice on kara.`}`);
+                    break;
+                }
+                case "fullpp": {
+                    const media = await downloadQuotedOrCurrentBuffer(msg);
+                    if (!media?.buffer || !media.mimetype.startsWith("image/")) return reply(`Image la reply karun ${dp()}fullpp type kara.`);
+                    const jpg = await ffmpegConvert(media.buffer, "jpg", ["-vf", "scale=720:720:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "3"]);
+                    if (!jpg) return reply("❌ Image process zali nahi.");
+                    try {
+                        // crop na karta purna photo DP la lavto
+                        await sock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "set", xmlns: "w:profile:picture" }, content: [{ tag: "picture", attrs: { type: "image" }, content: jpg }] });
+                        await reply("✅ Full DP set zala.");
+                    } catch (err) {
+                        console.log("[FULLPP]", err?.message || err);
+                        await reply("❌ DP set karta aala nahi.");
+                    }
                     break;
                 }
                 case "connect": {
