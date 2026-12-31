@@ -2,15 +2,15 @@
 <rect x="6" y="6" width="388" height="272" rx="24" fill="#07070F" stroke-width="4"><animate attributeName="stroke" values="#00F0FF;#B14CFF;#FF2D95;#00F0FF" dur="6s" repeatCount="indefinite"/></rect>
 <rect x="6" y="6" width="388" height="272" rx="24" fill="none" stroke="#fff" stroke-width="4" pathLength="100" stroke-dasharray="12 38"><animate attributeName="stroke-dashoffset" values="0;-100" dur="3s" repeatCount="indefinite"/></rect>
 
-<rect x="24" y="20" width="172" height="116" rx="18" fill="#00C4D4" stroke="#00F0FF" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
+<rect x="24" y="20" width="172" height="116" rx="18" fill="#11111F" stroke="#00F0FF" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
 <text x="110" y="70" font-size="26">🔑</text><text x="110" y="105" font-size="16" fill="#fff" letter-spacing="3">PAIR CODE</text>
 
-<rect x="204" y="20" width="172" height="116" rx="18" fill="#8A3FFC" stroke="#B14CFF" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
+<rect x="204" y="20" width="172" height="116" rx="18" fill="#11111F" stroke="#B14CFF" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
 <text x="290" y="70" font-size="26">🚀</text><text x="290" y="105" font-size="15" fill="#fff" letter-spacing="2">DEPLOY KOYEB</text>
 
 <rect x="24" y="148" width="172" height="116" rx="18" fill="#11111F" stroke="#FF2D95" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
 <text x="110" y="188" font-size="26">🎵</text><text x="110" y="220" font-size="16" fill="#fff">Media Tools</text><text x="110" y="243" font-size="12" fill="#FF2D95">Play / MP3 / MP4</text>
 
-<rect x="204" y="148" width="172" height="116" rx="18" fill="#FF2D95" stroke="#FFD60A" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
+<rect x="204" y="148" width="172" height="116" rx="18" fill="#11111F" stroke="#FFD60A" stroke-width="3"><animate attributeName="stroke-width" values="2;7;2" dur="2s" repeatCount="indefinite"/></rect>
 <text x="290" y="198" font-size="26">🌐</text><text x="290" y="233" font-size="14" fill="#fff" letter-spacing="2">DEPLOY RENDER</text>
 </svg>
