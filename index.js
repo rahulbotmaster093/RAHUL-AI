@@ -1323,7 +1323,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "setpp", "pp", "backup", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2546,7 +2546,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "setpp", "pp", "backup",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2726,7 +2726,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
-    "setvoice", "fullpp", "backup",
+    "setvoice", "setpp", "pp", "backup",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -3150,25 +3150,23 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(`✅ Voice saved: ${words.join(", ")}${settings.autovoice ? "" : `\nAata ${dp()}autovoice on kara.`}`);
                     break;
                 }
-                case "fullpp": {
-                    const media = await downloadQuotedOrCurrentBuffer(msg);
-                    if (!media?.buffer || !media.mimetype.startsWith("image/")) return reply(`Image la reply karun ${dp()}fullpp type kara.`);
-                    // crop na karta purna photo; server ne nakarla tar lahan size try karto
-                    let lastError = "image process zali nahi";
-                    let done = false;
-                    for (const [size, quality] of [[720, 4], [640, 6], [480, 8]]) {
-                        const jpg = await ffmpegConvert(media.buffer, "jpg", ["-vf", `scale=${size}:${size}:force_original_aspect_ratio=decrease,format=yuvj420p`, "-frames:v", "1", "-map_metadata", "-1", "-q:v", String(quality)]);
-                        if (!jpg) continue;
-                        try {
-                            await sock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "set", xmlns: "w:profile:picture" }, content: [{ tag: "picture", attrs: { type: "image" }, content: jpg }] });
-                            done = true;
+                case "pp":
+                case "setpp": {
+                    try {
+                        const myJid = String(sock.user?.id || "").split(/[:@]/)[0] + "@s.whatsapp.net";
+                        if (query.toLowerCase() === "remove") {
+                            await sock.removeProfilePicture(myJid);
+                            await reply("Profile Picture Removed!");
                             break;
-                        } catch (err) {
-                            lastError = err?.message || String(err);
-                            console.log("[FULLPP]", size, lastError, err?.data || "");
                         }
+                        const media = await downloadQuotedOrCurrentBuffer(msg);
+                        if (!media?.buffer || !media.mimetype.startsWith("image/")) return reply(`Reply to an image to set your profile picture!\nOr type ${dp()}setpp remove to remove it.`);
+                        await sock.updateProfilePicture(myJid, media.buffer);
+                        await reply("Profile Picture Updated Successfully!");
+                    } catch (e) {
+                        console.log("[SETPP]", e?.message || e);
+                        await reply("Failed to update profile picture: " + (e?.message || e));
                     }
-                    await reply(done ? "✅ Full DP set zala." : `❌ DP set karta aala nahi.\nKaran: ${lastError}`);
                     break;
                 }
                 case "connect": {
