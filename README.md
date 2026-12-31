@@ -1,65 +1,25 @@
 <div align="center">
 
-<img src="./assets/banner.svg" alt="RAHUL AI Banner" width="100%" />
+<img src="banner.svg" width="100%" alt="RAHUL AI — WhatsApp bot control deck"/>
 
 <br/>
 
-# RAHUL AI
+<table align="center" border="0" cellpadding="0" cellspacing="0">
+  <tr><td height="4" bgcolor="#ff315e"></td><td height="4" bgcolor="#a65bff"></td><td height="4" bgcolor="#20cfff"></td></tr>
+  <tr>
+    <td width="4" bgcolor="#ff315e"></td>
+    <td bgcolor="#0b101a"><img src="https://sam-cdn.zone.id/files/004V5RZw8w.jpg" width="560" alt="RAHUL AI"/></td>
+    <td width="4" bgcolor="#20cfff"></td>
+  </tr>
+  <tr><td height="4" bgcolor="#ff315e"></td><td height="4" bgcolor="#a65bff"></td><td height="4" bgcolor="#20cfff"></td></tr>
+</table>
 
-### ⚡ POWERED BY **RAHUL MASTER** ⚡
+<img src="edge.svg" width="100%" alt="RAHUL AI lighting edge"/>
 
-[![Owner](https://img.shields.io/badge/OWNER-RAHUL%20MASTER-ff1744?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/919356730236)
-[![Contact](https://img.shields.io/badge/CONTACT-919356730236-2979ff?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/919356730236)
-[![License](https://img.shields.io/badge/LICENSE-GPL--3.0-00e676?style=for-the-badge)](./LICENSE)
-
-![Edge Light](https://img.shields.io/badge/-●%20●%20●%20●%20●%20●%20●%20●%20●%20●-red?style=flat-square&labelColor=0d1117&color=0d1117)
-
-</div>
-
----
-
-## 👑 About RAHUL AI
-
-**RAHUL AI** is a multi-feature WhatsApp bot built on Baileys, owned and maintained by **RAHUL MASTER**.
-It ships with media tools, auto-updates, and a fully customizable menu.
-
-| | |
-|---|---|
-| 🤖 **Bot Name** | RAHUL AI |
-| 👑 **Owner Name** | **RAHUL MASTER** |
-| 📞 **Owner Number** | +91 93567 30236 |
-| 🏷️ **Powered By** | **RAHUL MASTER** |
-| 📜 **License** | GPL-3.0 |
-
----
-
-## ✨ Highlights
-
-- Full menu with image banner
-- Auto-update checker + one-tap redeploy
-- Audio / video / media download commands
-- Poll vote decryption support
-- Clean, owner-branded identity
-
----
-
-## 🚀 Deploy
-
-```bash
-git clone <your-repo-url>
-cd RAHUL-AI
-npm install
-npm start
-```
-
-Set your environment variables in `.env` (see `Dockerfile` for the expected keys), then start the bot.
-
----
-
-<div align="center">
-
-### 💠 RAHUL AI — made with 💙 & ❤️ by **RAHUL MASTER** 💠
-
-<sub>Red & blue edge-lighting banner above is a live-animated SVG — it keeps glowing right inside this README.</sub>
+<p>
+  <a href="https://rahul-ai-pair.onrender.com/"><img src="pair-button.svg" width="330" alt="Get Pair Code"/></a><br/>
+  <a href="https://app.koyeb.com/deploy?name=rahul-ai&amp;type=git&amp;repository=github.com%2Frahulbotmaster093%2FRAHUL-AI&amp;branch=main&amp;builder=dockerfile&amp;instance_type=free&amp;regions=fra&amp;instances_min=0&amp;autoscaling_sleep_idle_delay=3900&amp;ports=8000%3Bhttp%3B%2F&amp;env%5BSESSION_ID%5D=&amp;env%5BPREFIX%5D=.&amp;env%5BAUTO_READ_STATUS%5D=true&amp;env%5BPORT%5D=8000"><img src="koyeb-button.svg" width="270" alt="Deploy on Koyeb"/></a>
+  <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frahulbotmaster093%2FRAHUL-AI&amp;env=SESSION_ID,PREFIX,AUTO_READ_STATUS,PORT"><img src="vercel-button.svg" width="270" alt="Deploy on Vercel"/></a>
+</p>
 
 </div>
