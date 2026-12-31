@@ -1,1 +1,19 @@
-<img src="cards.svg" width="100%" alt="RAHUL AI">
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="360" viewBox="0 0 400 360" font-family="Arial" font-weight="700" text-anchor="middle">
+<style>
+.c{fill:#0E1424;stroke-width:3;animation:p 1.6s infinite}
+.r{stroke:#FF0040}.b{stroke:#0091FF;animation-delay:.8s}
+@keyframes p{50%{stroke-opacity:.2}}
+text{fill:#fff;font-size:16px}.s{fill:#8FD8FF;font-size:11px}
+</style>
+<rect x="4" y="4" width="392" height="352" rx="24" fill="#070A14" stroke="#7A00FF" stroke-width="4"/>
+<text x="200" y="62" style="font-size:42px">RAHUL AI</text>
+<text class="s" x="200" y="88">WhatsApp Bot by RAHUL MASTER</text>
+<rect class="c r" x="18" y="112" width="174" height="108" rx="18"/>
+<rect class="c b" x="208" y="112" width="174" height="108" rx="18"/>
+<rect class="c b" x="18" y="234" width="174" height="108" rx="18"/>
+<rect class="c r" x="208" y="234" width="174" height="108" rx="18"/>
+<text x="105" y="160">📱 Multi-Session</text><text class="s" x="105" y="188">Anek sessions</text>
+<text x="295" y="160">👀 Auto Status</text><text class="s" x="295" y="188">Status auto read</text>
+<text x="105" y="282">🎵 Media Tools</text><text class="s" x="105" y="310">Play / MP3 / MP4</text>
+<text x="295" y="282">⚡ Baileys</text><text class="s" x="295" y="310">WhatsApp library</text>
+</svg>
