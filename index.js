@@ -2520,10 +2520,17 @@ async function updateFullPP(sock, buffer) {
     ];
     let lastError = new Error("image process zali nahi");
     for (const filter of filters) {
-        const jpg = await ffmpegConvert(buffer, "jpg", ["-filter_complex", filter, "-frames:v", "1", "-map_metadata", "-1", "-q:v", "5"]);
+        const jpg = await ffmpegConvert(buffer, "jpg", ["-filter_complex", filter, "-frames:v", "1", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-q:v", "5"]);
         if (!jpg) continue;
         try {
             return await sock.query({ tag: "iq", attrs: { to: "@s.whatsapp.net", type: "set", xmlns: "w:profile:picture" }, content: [{ tag: "picture", attrs: { type: "image" }, content: jpg }] });
+        } catch (err) { lastError = err; console.log("[FULLPP]", err?.message || err); }
+    }
+    // shevatcha upay: square photo Baileys chya swatahchya method ne
+    const square = await ffmpegConvert(buffer, "jpg", ["-filter_complex", filters[1], "-frames:v", "1"]);
+    if (square) {
+        try {
+            return await sock.updateProfilePicture(String(sock.user?.id || "").split(/[:@]/)[0] + "@s.whatsapp.net", square);
         } catch (err) { lastError = err; }
     }
     throw lastError;
@@ -3339,6 +3346,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         } catch (e) {
                             if (!/not synchronized/i.test(e?.message || "")) throw e;
                             // app-state sync karun ek da parat try
+                            await sock.authState?.keys?.set({ "app-state-sync-version": { regular_high: null } }); // kharab state pusun navin ghya
                             await sock.resyncAppState(["regular_high"], false);
                             await clearChat();
                         }
