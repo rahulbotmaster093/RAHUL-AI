@@ -299,7 +299,7 @@ if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
 // "backup" command cha output: redeploy/restart nantar settings ithun parat yetat
 try {
     if (process.env.BOT_SETTINGS) Object.assign(DEFAULT_SETTINGS, JSON.parse(process.env.BOT_SETTINGS));
-} catch (err) { console.log("[SETTINGS] BOT_SETTINGS chukicha ahe:", err?.message || err); }
+} catch (err) { console.log("[SETTINGS] BOT_SETTINGS is invalid:", err?.message || err); }
 
 let settings = loadSettings();
 settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
@@ -1180,23 +1180,49 @@ function rememberChat(msg) {
         try { fs.writeFileSync(chatsFile(), JSON.stringify([...lastMessages])); } catch {}
     }, 5000);
 }
-// chat delete sathi lagnari sync key bot kade nasel tar phone kadun magvto
-async function requestAppStateKey(sock) {
-    const id = sock.authState?.creds?.myAppStateKeyId;
+// Chat delete needs app-state keys. Find the missing ones, ask the phone for them, then sync again.
+async function requestAppStateKeys(sock, ids) {
     const me = String(sock.user?.id || "").split(/[:@]/)[0];
-    if (!id || !me) return false;
+    if (!me || !ids.length) return;
     await sock.relayMessage(`${me}@s.whatsapp.net`, {
         protocolMessage: {
             type: proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST,
-            appStateSyncKeyRequest: { keyIds: [{ keyId: Buffer.from(id, "base64") }] },
+            appStateSyncKeyRequest: { keyIds: ids.map((id) => ({ keyId: Buffer.from(id, "base64") })) },
         },
     }, { additionalAttributes: { category: "peer", push_priority: "high_force" } });
-    for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const found = await sock.authState.keys.get("app-state-sync-key", [id]);
-        if (found?.[id]) return true;
+}
+
+async function syncChatState(sock) {
+    const keys = sock.authState.keys;
+    const original = keys.get;
+    const missing = new Set();
+    keys.get = async (type, ids) => {
+        const found = await original.call(keys, type, ids);
+        if (type === "app-state-sync-key") for (const id of ids) if (!found?.[id]) missing.add(id);
+        return found;
+    };
+    try {
+        for (let round = 0; round < 5; round++) {
+            missing.clear();
+            await keys.set({ "app-state-sync-version": { regular_high: null } });
+            await sock.resyncAppState(["regular_high"], false).catch((e) => console.log("[SYNC]", e?.message || e));
+            const state = await original.call(keys, "app-state-sync-version", ["regular_high"]);
+            if (state?.regular_high) return { ok: true };
+            if (!missing.size) return { ok: false, reason: "WhatsApp chat data could not be read" };
+            const wanted = [...missing];
+            await requestAppStateKeys(sock, wanted);
+            let got = false;
+            for (let i = 0; i < 20 && !got; i++) {
+                await new Promise((r) => setTimeout(r, 1000));
+                const found = await original.call(keys, "app-state-sync-key", wanted);
+                got = wanted.some((id) => found?.[id]);
+            }
+            if (!got) return { ok: false, reason: "the phone did not send the sync key" };
+        }
+        return { ok: false, reason: "some sync keys are still missing" };
+    } finally {
+        keys.get = original;
     }
-    return false;
 }
 
 async function clearAllChats(sock) {
@@ -2546,7 +2572,7 @@ async function updateFullPP(sock, buffer) {
         // WhatsApp ne nakarla tar: square DP, purna photo madhe, bajula blur
         "split[a][b];[a]scale=640:640:force_original_aspect_ratio=increase,crop=640:640,boxblur=20[bg];[b]scale=640:640:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuvj420p",
     ];
-    let lastError = new Error("image process zali nahi");
+    let lastError = new Error("could not process the image");
     for (const filter of filters) {
         const jpg = await ffmpegConvert(buffer, "jpg", ["-filter_complex", filter, "-frames:v", "1", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-q:v", "5"]);
         if (!jpg) continue;
@@ -3183,24 +3209,24 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 }
                 case "backup": {
                     const keep = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k === "prefix" || k === "noprefix" || JSON.stringify(v) !== JSON.stringify(BASE_SETTINGS[k])));
-                    await reply("Render → Environment madhe BOT_SETTINGS navacha variable banva aani khalcha purna msg tyachi value mhanun paste kara 👇");
+                    await reply("In Render → Environment, create a variable named BOT_SETTINGS and paste the whole message below as its value 👇");
                     await reply(JSON.stringify(keep));
                     break;
                 }
                 case "setvoice": {
                     const list = settings.customVoices || [];
-                    if (args[0]?.toLowerCase() === "list") return reply(list.length ? list.map((v) => `🎤 ${v.word} → ${v.url}`).join("\n") : "Ekahi voice set nahi.");
+                    if (args[0]?.toLowerCase() === "list") return reply(list.length ? list.map((v) => `🎤 ${v.word} → ${v.url}`).join("\n") : "No custom voice is set.");
                     if (args[0]?.toLowerCase() === "del") {
                         const word = voiceKey(args.slice(1).join(" "));
                         settings.customVoices = list.filter((v) => v.word !== word); saveSettings(settings);
-                        return reply(list.length > settings.customVoices.length ? `✅ Voice kadhla: ${word}` : "Ha msg set nahi.");
+                        return reply(list.length > settings.customVoices.length ? `✅ Voice removed: ${word}` : "That message is not set.");
                     }
                     const link = extractFirstUrl(query);
                     const words = link ? query.replace(link, "").split(",").map(voiceKey).filter(Boolean) : [];
                     if (!words.length) return reply(`Usage:\n${dp()}setvoice <mp3 url> hi, hello\n${dp()}setvoice list\n${dp()}setvoice del hi`);
                     settings.customVoices = [...list.filter((v) => !words.includes(v.word)), ...words.map((word) => ({ word, url: link }))];
                     saveSettings(settings);
-                    await reply(`✅ Voice saved: ${words.join(", ")}${settings.autovoice ? "" : `\nAata ${dp()}autovoice on kara.`}`);
+                    await reply(`✅ Voice saved: ${words.join(", ")}${settings.autovoice ? "" : `\nNow type ${dp()}autovoice on.`}`);
                     break;
                 }
                 case "fullpp": {
@@ -3211,7 +3237,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         await reply("Profile Picture Updated");
                         // WhatsApp server var aata konta DP aahe to dakhva
                         const url = await sock.profilePictureUrl(String(sock.user?.id || "").split(/[:@]/)[0] + "@s.whatsapp.net", "image").catch(() => "");
-                        if (url) await sock.sendMessage(remoteJid, { image: { url }, caption: "Server var ha DP aahe" }).catch(() => {});
+                        if (url) await sock.sendMessage(remoteJid, { image: { url }, caption: "Current profile picture on the server" }).catch(() => {});
                     } catch (e) {
                         console.log("[FULLPP]", e?.message || e);
                         await reply("Failed to update profile picture: " + (e?.message || e));
@@ -3372,23 +3398,22 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (query) break;
                     // bot la mahit aslelya saglya chats delete (parat yet nahit)
                     let result = await clearAllChats(sock);
-                    let keyNote = "";
+                    let note = "";
                     if (/not synchronized/i.test(result.error)) {
-                        await reply("⏳ Phone kadun sync key magvto. Phone var WhatsApp ughda theva...");
-                        const gotKey = await requestAppStateKey(sock).catch((e) => { console.log("[CLEAR] key:", e?.message || e); return false; });
-                        keyNote = gotKey ? "\n🔑 Sync key milali." : "\n🔑 Sync key milali nahi.";
-                        await sock.authState?.keys?.set({ "app-state-sync-version": { regular_high: null } });
-                        await sock.resyncAppState(["regular_high"], false).catch(() => {});
-                        const again = await clearAllChats(sock);
-                        result = { done: result.done + again.done, failed: again.failed, error: again.error };
+                        await reply("⏳ Syncing chat data. Keep WhatsApp open on your phone...");
+                        const sync = await syncChatState(sock).catch((e) => ({ ok: false, reason: e?.message || String(e) }));
+                        if (sync.ok) {
+                            const again = await clearAllChats(sock);
+                            result = { done: result.done + again.done, failed: again.failed, error: again.error };
+                        } else note = `\nReason: ${sync.reason}`;
                     }
-                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}${keyNote}` }).catch(() => {});
+                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}${note}` }).catch(() => {});
                     break;
                 }
                 case "dl": {
                     if (isExtra || !isOwner) return reply("❌ Owner only command.");
                     if (query) break;
-                    if (remoteJid.endsWith("@g.us")) return reply("dl fakt private chat madhe chalto.");
+                    if (remoteJid.endsWith("@g.us")) return reply("dl works only in private chats.");
                     // 1) apale msg doghankadun delete (delete for everyone)
                     const keys = [...(ownKeys.get(remoteJid)?.values() || [])];
                     if (msg.key.fromMe && !keys.some((k) => k.id === msg.key.id)) keys.push(msg.key);
@@ -3398,12 +3423,20 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     }
                     ownKeys.delete(remoteJid);
                     // 2) purna chat fakt apalya phone varun delete
+                    const deleteChat = () => sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
                     try {
-                        await sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
+                        try {
+                            await deleteChat();
+                        } catch (e) {
+                            if (!/not synchronized/i.test(e?.message || "")) throw e;
+                            const sync = await syncChatState(sock);
+                            if (!sync.ok) throw new Error(sync.reason);
+                            await deleteChat();
+                        }
                         lastMessages.delete(remoteJid);
                     } catch (e) {
                         console.log("[DL]", e?.message || e);
-                        await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `dl: chat delete zali nahi: ${e?.message || e}` }).catch(() => {});
+                        await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `dl: could not delete the chat: ${e?.message || e}` }).catch(() => {});
                     }
                     break;
                 }
@@ -3574,7 +3607,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     const [title, artist] = query.split("|").map((x) => x.trim());
                     const tags = [...(title ? ["-metadata", `title=${title}`] : []), ...(artist ? ["-metadata", `artist=${artist}`] : [])];
                     const mp3 = await ffmpegConvert(media.buffer, "mp3", ["-vn", "-c:a", "libmp3lame", "-b:a", "128k", ...tags]);
-                    if (!mp3) { await react("❌"); return reply("Failed to convert audio. File madhe audio aahe ka check kara."); }
+                    if (!mp3) { await react("❌"); return reply("Failed to convert audio. Check that the file has audio."); }
                     await sock.sendMessage(remoteJid, { audio: mp3, mimetype: "audio/mpeg" }, { quoted: msg });
                     await react("✅");
                     break;
@@ -3585,9 +3618,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         const ctx = msg.message?.extendedTextMessage?.contextInfo;
                         // reply / mention kelela user, nahitar private chat
                         const target = ctx?.participant || ctx?.mentionedJid?.[0] || (remoteJid.endsWith("@g.us") ? "" : remoteJid);
-                        if (!target) return reply(`Group madhe user chya msg la reply karun ${dp()}${cmd} type kara.`);
+                        if (!target) return reply(`In a group, reply to the user's message with ${dp()}${cmd}.`);
                         const ownIds = [sock.user?.id, sock.user?.lid].map((x) => String(x || "").split(/[:@]/)[0]);
-                        if (ownIds.includes(target.split(/[:@]/)[0])) return reply(`Swatahla ${cmd} karta yet nahi.`);
+                        if (ownIds.includes(target.split(/[:@]/)[0])) return reply(`You cannot ${cmd} yourself.`);
                         await sock.updateBlockStatus(target, cmd);
                         await reply(cmd === "block" ? "blocked" : "unblocked");
                     } catch (e) {
