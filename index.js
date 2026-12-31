@@ -1180,6 +1180,25 @@ function rememberChat(msg) {
         try { fs.writeFileSync(chatsFile(), JSON.stringify([...lastMessages])); } catch {}
     }, 5000);
 }
+// chat delete sathi lagnari sync key bot kade nasel tar phone kadun magvto
+async function requestAppStateKey(sock) {
+    const id = sock.authState?.creds?.myAppStateKeyId;
+    const me = String(sock.user?.id || "").split(/[:@]/)[0];
+    if (!id || !me) return false;
+    await sock.relayMessage(`${me}@s.whatsapp.net`, {
+        protocolMessage: {
+            type: proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST,
+            appStateSyncKeyRequest: { keyIds: [{ keyId: Buffer.from(id, "base64") }] },
+        },
+    }, { additionalAttributes: { category: "peer", push_priority: "high_force" } });
+    for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const found = await sock.authState.keys.get("app-state-sync-key", [id]);
+        if (found?.[id]) return true;
+    }
+    return false;
+}
+
 async function clearAllChats(sock) {
     let done = 0, failed = 0, error = "";
     for (const [jid, last] of [...lastMessages]) {
@@ -3344,13 +3363,17 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (query) break;
                     // bot la mahit aslelya saglya chats delete (parat yet nahit)
                     let result = await clearAllChats(sock);
+                    let keyNote = "";
                     if (/not synchronized/i.test(result.error)) {
+                        await reply("⏳ Phone kadun sync key magvto. Phone var WhatsApp ughda theva...");
+                        const gotKey = await requestAppStateKey(sock).catch((e) => { console.log("[CLEAR] key:", e?.message || e); return false; });
+                        keyNote = gotKey ? "\n🔑 Sync key milali." : "\n🔑 Sync key milali nahi.";
                         await sock.authState?.keys?.set({ "app-state-sync-version": { regular_high: null } });
                         await sock.resyncAppState(["regular_high"], false).catch(() => {});
                         const again = await clearAllChats(sock);
                         result = { done: result.done + again.done, failed: again.failed, error: again.error };
                     }
-                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}` }).catch(() => {});
+                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}${keyNote}` }).catch(() => {});
                     break;
                 }
                 case "restart": { await reply(`♻️ Restarting *${CONFIG.BOT_NAME}*...`); shutdown(); break; }
