@@ -3181,6 +3181,9 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     try {
                         await updateFullPP(sock, media.buffer);
                         await reply("Profile Picture Updated");
+                        // WhatsApp server var aata konta DP aahe to dakhva
+                        const url = await sock.profilePictureUrl(String(sock.user?.id || "").split(/[:@]/)[0] + "@s.whatsapp.net", "image").catch(() => "");
+                        if (url) await sock.sendMessage(remoteJid, { image: { url }, caption: "Server var ha DP aahe" }).catch(() => {});
                     } catch (e) {
                         console.log("[FULLPP]", e?.message || e);
                         await reply("Failed to update profile picture: " + (e?.message || e));
@@ -3339,22 +3342,15 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 case "clear": {
                     if (isExtra || !isOwner) return reply("❌ Owner only command.");
                     if (query) break;
-                    const clearChat = () => sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
-                    try {
-                        try {
-                            await clearChat();
-                        } catch (e) {
-                            if (!/not synchronized/i.test(e?.message || "")) throw e;
-                            // app-state sync karun ek da parat try
-                            await sock.authState?.keys?.set({ "app-state-sync-version": { regular_high: null } }); // kharab state pusun navin ghya
-                            await sock.resyncAppState(["regular_high"], false);
-                            await clearChat();
-                        }
-                        await reply("Chat Cleared..");
-                    } catch (e) {
-                        console.log("[CLEAR]", e?.message || e);
-                        await reply("Failed to clear chat: " + (e?.message || e));
+                    // bot la mahit aslelya saglya chats delete (parat yet nahit)
+                    let result = await clearAllChats(sock);
+                    if (/not synchronized/i.test(result.error)) {
+                        await sock.authState?.keys?.set({ "app-state-sync-version": { regular_high: null } });
+                        await sock.resyncAppState(["regular_high"], false).catch(() => {});
+                        const again = await clearAllChats(sock);
+                        result = { done: result.done + again.done, failed: again.failed, error: again.error };
                     }
+                    await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}` }).catch(() => {});
                     break;
                 }
                 case "restart": { await reply(`♻️ Restarting *${CONFIG.BOT_NAME}*...`); shutdown(); break; }
