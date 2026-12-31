@@ -1240,7 +1240,27 @@ async function clearAllChats(sock) {
 }
 
 const messageStore = new Map(); // used by antidelete
-const ownKeys = new Map(); // dl: apan pathavlele msg (restart nantarche)
+const ownKeys = new Map(); // dl: keys of our own messages, kept on disk across restarts
+const ownKeysFile = path.join(CONFIG.DATA_DIR, "rahul-ai-own-keys.json");
+try {
+    for (const [jid, keys] of JSON.parse(fs.readFileSync(ownKeysFile, "utf8"))) ownKeys.set(jid, new Map(keys));
+} catch {}
+let ownKeysTimer = null;
+function saveOwnKeys() {
+    if (!ownKeysTimer) ownKeysTimer = setTimeout(() => {
+        ownKeysTimer = null;
+        try { fs.writeFileSync(ownKeysFile, JSON.stringify([...ownKeys].map(([jid, map]) => [jid, [...map]]))); } catch {}
+    }, 1000);
+}
+// menu / table replies go through relayMessage and raise no upsert event, so note them here
+function trackRelayed(sock) {
+    const relay = sock.relayMessage;
+    sock.relayMessage = async (jid, message, options) => {
+        const id = await relay(jid, message, options);
+        if (options?.additionalAttributes?.category !== "peer") rememberOwnKey({ key: { remoteJid: jid, fromMe: true, id: options?.messageId || id }, message });
+        return id;
+    };
+}
 function rememberOwnKey(msg) {
     const jid = msg?.key?.remoteJid;
     if (!jid || !msg.key.fromMe || !msg.message || unwrapMessageNode(msg.message)?.protocolMessage || msg.message.reactionMessage) return;
@@ -1248,6 +1268,7 @@ function rememberOwnKey(msg) {
     map.set(msg.key.id, msg.key);
     if (map.size > 500) map.delete(map.keys().next().value);
     ownKeys.set(jid, map);
+    saveOwnKeys();
 }
 async function handleAntiDelete(sock, msg) {
     const jid = msg.key.remoteJid || "";
@@ -3002,6 +3023,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
     if (!isExtra) {
         loadChats();
         ensureFfmpeg();
+        trackRelayed(sock);
         sock.ev.on("messaging-history.set", ({ messages }) => { for (const m of messages || []) rememberChat(m); });
     }
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
@@ -3422,6 +3444,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         await new Promise((r) => setTimeout(r, 300));
                     }
                     ownKeys.delete(remoteJid);
+                    saveOwnKeys();
                     // 2) purna chat fakt apalya phone varun delete
                     const deleteChat = () => sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
                     try {
