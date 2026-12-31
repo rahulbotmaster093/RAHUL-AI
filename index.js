@@ -1323,7 +1323,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2564,7 +2564,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "block", "unblock", "tomp3",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2744,7 +2744,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
-    "setvoice", "fullpp", "backup",
+    "setvoice", "fullpp", "backup", "block", "unblock",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -3506,14 +3506,36 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     await reply(dest === "off" ? "✅ Antidelete is OFF" : `✅ Deleted messages will be sent to ${where}${scope ? ` (${scope})` : ""}`);
                     break;
                 }
-                case "mp3": {
-                    const quotedVideo = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage || msg.message?.videoMessage;
-                    if (!quotedVideo) return reply(`Reply to a video with mp3`);
-                    const stream = await downloadContentFromMessage(quotedVideo, "video");
-                    const chunks = []; for await (const chunk of stream) chunks.push(chunk);
-                    const mp3Buf = await convertVideoToMp3(Buffer.concat(chunks));
-                    if (!mp3Buf) return reply("❌ MP3 conversion failed. Video la audio aahe ka check kara.");
-                    await sock.sendMessage(remoteJid, { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
+                case "mp3":
+                case "tomp3": {
+                    const media = await downloadQuotedOrCurrentBuffer(msg).catch(() => null);
+                    if (!media?.buffer || !/^(audio|video)\//.test(media.mimetype)) return reply("Reply to an audio or video message to convert to MP3!");
+                    const react = (text) => sock.sendMessage(remoteJid, { react: { text, key: msg.key } }).catch(() => {});
+                    await react("⏳");
+                    // optional: mp3 title | artist
+                    const [title, artist] = query.split("|").map((x) => x.trim());
+                    const tags = [...(title ? ["-metadata", `title=${title}`] : []), ...(artist ? ["-metadata", `artist=${artist}`] : [])];
+                    const mp3 = await ffmpegConvert(media.buffer, "mp3", ["-vn", "-c:a", "libmp3lame", "-b:a", "128k", ...tags]);
+                    if (!mp3) { await react("❌"); return reply("Failed to convert audio. File madhe audio aahe ka check kara."); }
+                    await sock.sendMessage(remoteJid, { audio: mp3, mimetype: "audio/mpeg" }, { quoted: msg });
+                    await react("✅");
+                    break;
+                }
+                case "block":
+                case "unblock": {
+                    try {
+                        const ctx = msg.message?.extendedTextMessage?.contextInfo;
+                        // reply / mention kelela user, nahitar private chat
+                        const target = ctx?.participant || ctx?.mentionedJid?.[0] || (remoteJid.endsWith("@g.us") ? "" : remoteJid);
+                        if (!target) return reply(`Group madhe user chya msg la reply karun ${dp()}${cmd} type kara.`);
+                        const ownIds = [sock.user?.id, sock.user?.lid].map((x) => String(x || "").split(/[:@]/)[0]);
+                        if (ownIds.includes(target.split(/[:@]/)[0])) return reply(`Swatahla ${cmd} karta yet nahi.`);
+                        await sock.updateBlockStatus(target, cmd);
+                        await reply(cmd === "block" ? "blocked" : "unblocked");
+                    } catch (e) {
+                        console.log("[BLOCK]", e?.message || e);
+                        await reply(`Failed to ${cmd}: ` + (e?.message || e));
+                    }
                     break;
                 }
                 case "settings": { await sendSettings(sock, remoteJid, msg); break; }
