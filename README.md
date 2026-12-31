@@ -1,99 +1,65 @@
 <div align="center">
 
-<img src="./banner.svg" width="100%" alt="RAHUL AI - Red and Blue Neon Banner">
+<img src="./assets/banner.svg" alt="RAHUL AI Banner" width="100%" />
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=700&size=18&duration=2400&pause=650&color=FF355E&center=true&vCenter=true&width=650&lines=%24+npm+start;RED+%2F+BLUE+NEON+CORE;MULTI-SESSION+CONNECTED;RAHUL+AI+IS+ONLINE" alt="RAHUL AI animated status">
+<br/>
 
-<br>
+# RAHUL AI
 
-<img src="./edge.svg" width="96%" alt="Animated red and blue edge lighting">
+### ⚡ POWERED BY **RAHUL MASTER** ⚡
 
-<img src="https://sam-cdn.zone.id/files/004V5RZw8w.jpg" width="88%" alt="RAHUL AI bot artwork">
+[![Owner](https://img.shields.io/badge/OWNER-RAHUL%20MASTER-ff1744?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/919356730236)
+[![Contact](https://img.shields.io/badge/CONTACT-919356730236-2979ff?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/919356730236)
+[![License](https://img.shields.io/badge/LICENSE-GPL--3.0-00e676?style=for-the-badge)](./LICENSE)
 
-<img src="./edge.svg" width="96%" alt="Animated red and blue edge lighting">
-
-<br><br>
-
-<a href="https://rahul-ai-pair.onrender.com/"><img src="https://img.shields.io/badge/PAIR_SITE-101522?style=for-the-badge&logo=whatsapp&logoColor=25D366" height="43" alt="Open Pair Site"></a>
-<a href="https://rahul-ai-mini-bot.vercel.app/"><img src="https://img.shields.io/badge/RAHUL_AI_MINI_LIVE-101522?style=for-the-badge&logo=vercel&logoColor=FFFFFF" height="43" alt="Open Rahul AI Mini"></a>
+![Edge Light](https://img.shields.io/badge/-●%20●%20●%20●%20●%20●%20●%20●%20●%20●-red?style=flat-square&labelColor=0d1117&color=0d1117)
 
 </div>
 
-<img src="./edge.svg" width="100%" alt="Red blue animated divider">
+---
 
-## ◈ SYSTEM OVERVIEW
+## 👑 About RAHUL AI
 
-<table>
-<tr>
-<td width="50%" align="center">
+**RAHUL AI** is a multi-feature WhatsApp bot built on Baileys, owned and maintained by **RAHUL MASTER**.
+It ships with media tools, auto-updates, and a fully customizable menu.
 
-### 🔴 BOT ENGINE
+| | |
+|---|---|
+| 🤖 **Bot Name** | RAHUL AI |
+| 👑 **Owner Name** | **RAHUL MASTER** |
+| 📞 **Owner Number** | +91 93567 30236 |
+| 🏷️ **Powered By** | **RAHUL MASTER** |
+| 📜 **License** | GPL-3.0 |
 
-**MULTI-SESSION**  
-One bot · Multiple sessions
+---
 
-**AUTO STATUS**  
-Automatic status reading
+## ✨ Highlights
 
-</td>
-<td width="50%" align="center">
+- Full menu with image banner
+- Auto-update checker + one-tap redeploy
+- Audio / video / media download commands
+- Poll vote decryption support
+- Clean, owner-branded identity
 
-### 🔵 MEDIA ENGINE
+---
 
-**MEDIA TOOLS**  
-Play · MP3 · MP4
+## 🚀 Deploy
 
-**BAILEYS CORE**  
-WhatsApp connection library
+```bash
+git clone <your-repo-url>
+cd RAHUL-AI
+npm install
+npm start
+```
 
-</td>
-</tr>
-</table>
+Set your environment variables in `.env` (see `Dockerfile` for the expected keys), then start the bot.
 
-<img src="./edge.svg" width="100%" alt="Red blue animated divider">
-
-## ⚡ DEPLOY RAHUL AI
-
-<div align="center">
-
-<a href="https://app.koyeb.com/deploy?name=rahul-ai&type=git&repository=github.com%2Frahulbotmaster093%2FRAHUL-AI&branch=main&builder=dockerfile&instance_type=free&regions=fra&instances_min=0&autoscaling_sleep_idle_delay=3900&ports=8000%3Bhttp%3B%2F&env%5BSESSION_ID%5D=&env%5BPREFIX%5D=.&env%5BAUTO_READ_STATUS%5D=true&env%5BPORT%5D=8000"><img src="https://img.shields.io/badge/DEPLOY_KOYEB-15101B?style=for-the-badge&logo=koyeb&logoColor=FF355E" height="44" alt="Deploy on Koyeb"></a>
-<a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frahulbotmaster093%2FRAHUL-AI&env=SESSION_ID,PREFIX,AUTO_READ_STATUS,PORT"><img src="https://img.shields.io/badge/DEPLOY_VERCEL-101522?style=for-the-badge&logo=vercel&logoColor=4DA3FF" height="44" alt="Deploy on Vercel"></a>
-
-</div>
-
-<img src="./edge.svg" width="100%" alt="Red blue animated divider">
-
-## 🧩 QUICK START
-
-| STEP | ACTION |
-|:---:|:---|
-| `01` | Open the **Pair Site** and copy your `SESSION_ID`. |
-| `02` | Choose the **Koyeb** or **Vercel** deploy button. |
-| `03` | Add your `SESSION_ID` and start deployment. |
-
-> [!CAUTION]
-> **Keep your `SESSION_ID` private.** Never share it publicly or commit it to your repository.
-
-<details>
-<summary><b>⚙️ ENVIRONMENT VARIABLES</b></summary>
-
-| Variable | Default | Description |
-|:---|:---:|:---|
-| `SESSION_ID` | — | Get it from the Pair Site |
-| `PREFIX` | `.` | Bot command prefix |
-| `AUTO_READ_STATUS` | `true` | Automatically read statuses |
-| `PORT` | `8000` | Server port |
-
-</details>
-
-<img src="./edge.svg" width="100%" alt="Red blue animated divider">
+---
 
 <div align="center">
 
-### 🔴 RED POWER · 🔵 BLUE TECHNOLOGY
+### 💠 RAHUL AI — made with 💙 & ❤️ by **RAHUL MASTER** 💠
 
-**RAHUL AI — POWERED BY RAHUL-MASTER**
-
-<img src="./banner.svg" width="100%" alt="RAHUL AI animated footer banner">
+<sub>Red & blue edge-lighting banner above is a live-animated SVG — it keeps glowing right inside this README.</sub>
 
 </div>
