@@ -1,0 +1,63 @@
+<svg width="900" height="260" viewBox="0 0 900 260" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="edgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff1744">
+        <animate attributeName="stop-color" values="#ff1744;#2979ff;#ff1744" dur="3s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#2979ff">
+        <animate attributeName="stop-color" values="#2979ff;#ff1744;#2979ff" dur="3s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="100%" stop-color="#ff1744">
+        <animate attributeName="stop-color" values="#ff1744;#2979ff;#ff1744" dur="3s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4fc3f7"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ff5252"/>
+    </linearGradient>
+
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="900" height="260" rx="18" fill="#060a14"/>
+
+  <rect x="4" y="4" width="892" height="252" rx="16" fill="none"
+        stroke="url(#edgeGrad)" stroke-width="5" filter="url(#glow)">
+    <animate attributeName="stroke-width" values="5;8;5" dur="2s" repeatCount="indefinite"/>
+  </rect>
+
+  <circle cx="60" cy="60" r="3" fill="#ff1744">
+    <animate attributeName="r" values="2;6;2" dur="1.6s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="840" cy="200" r="3" fill="#2979ff">
+    <animate attributeName="r" values="2;6;2" dur="1.6s" begin="0.8s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" begin="0.8s" repeatCount="indefinite"/>
+  </circle>
+
+  <text x="450" y="118" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+        font-size="72" font-weight="900" fill="url(#textGrad)" filter="url(#glow)" letter-spacing="4">
+    RAHUL AI
+    <animate attributeName="opacity" values="0.85;1;0.85" dur="2.4s" repeatCount="indefinite"/>
+  </text>
+
+  <text x="450" y="170" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+        font-size="24" font-weight="bold" fill="#ffd740" letter-spacing="6">
+    POWERED BY RAHUL MASTER
+  </text>
+
+  <text x="450" y="210" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+        font-size="20" fill="#90caf9" letter-spacing="2">
+    Owner: RAHUL MASTER &#8226; +919356730236
+  </text>
+
+  <line x1="40" y1="230" x2="860" y2="230" stroke="url(#edgeGrad)" stroke-width="2" filter="url(#glow)"/>
+</svg>
