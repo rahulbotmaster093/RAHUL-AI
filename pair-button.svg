@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 68" width="360" height="68" role="img" aria-label="Get Pair Code">
+  <defs>
+    <linearGradient id="fill" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ff315e"/>
+      <stop offset="1" stop-color="#c90042"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff8ba4"/><stop offset=".5" stop-color="#ff1744"/><stop offset="1" stop-color="#ff9fba"/>
+    </linearGradient>
+    <filter id="glow" x="-15%" y="-80%" width="130%" height="260%">
+      <feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="3" y="3" width="354" height="62" rx="18" fill="#160811" stroke="url(#edge)" stroke-width="1.5"/>
+  <rect x="8" y="8" width="344" height="52" rx="14" fill="url(#fill)"/>
+  <path d="M9 48H351" stroke="#ffb0c0" stroke-opacity=".3"/>
+  <g transform="translate(43 34)" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-15-11h23a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H-2l-9 6v-6h-4a6 6 0 0 1-6-6V-5a6 6 0 0 1 6-6Z"/>
+    <path d="M-8-1c2 5 5 8 10 10M-7-2l3-3 3 4-2 2M2 7l3-3 4 3-3 3"/>
+  </g>
+  <text x="82" y="40" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" letter-spacing="2">GET PAIR CODE</text>
+  <circle cx="323" cy="34" r="13" fill="#8a0631" fill-opacity=".7"/>
+  <path d="M318 34h10m-4-4 4 4-4 4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 60H342" stroke="#fff" stroke-opacity=".75" stroke-width="1" filter="url(#glow)" stroke-dasharray="44 270">
+    <animate attributeName="stroke-dashoffset" values="0;-314" dur="3.4s" repeatCount="indefinite"/>
+  </path>
+</svg>
