@@ -287,6 +287,8 @@ async function leaveOldSettingsGroup(sock) {
     } catch (err) { console.log("[CLEANUP]", err?.message || err); }
 }
 
+const BASE_SETTINGS = { ...DEFAULT_SETTINGS };
+
 // values from Render -> Environment (used when nothing is saved yet)
 for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], ["OWNER_NUMBER", "ownerNumber"], ["BOT_IMAGE", "menuImage"], ["BOT_IMAGE", "aliveImage"], ["PREFIX", "prefix"]]) {
     const value = String(process.env[env] || "").trim();
@@ -294,6 +296,10 @@ for (const [env, key] of [["BOT_NAME", "botName"], ["OWNER_NAME", "ownerName"], 
 }
 if (process.env.BOT_IMAGE) DEFAULT_SETTINGS.menuImageMode = "default";
 if (process.env.PREFIX) DEFAULT_SETTINGS.noprefix = false;
+// "backup" command cha output: redeploy/restart nantar settings ithun parat yetat
+try {
+    if (process.env.BOT_SETTINGS) Object.assign(DEFAULT_SETTINGS, JSON.parse(process.env.BOT_SETTINGS));
+} catch (err) { console.log("[SETTINGS] BOT_SETTINGS chukicha ahe:", err?.message || err); }
 
 let settings = loadSettings();
 settings.alwaysonline = normalizeAlwaysOnline(settings.alwaysonline);
@@ -1317,7 +1323,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -1782,7 +1788,7 @@ function buildSettingsText() {
 // ===================== COMMAND REPLIES FOLLOW MENUTHEME =====================
 const replyContext = new AsyncLocalStorage();
 // menu commands keep their own look; pair/connect replies must stay easy to copy
-const UNTHEMED_COMMANDS = new Set(["menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect", "play", "ytplay", "ytmp3"]);
+const UNTHEMED_COMMANDS = new Set(["backup", "menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect", "play", "ytplay", "ytmp3"]);
 
 // removes any old box frame, so the current theme can draw its own
 function plainLines(text) {
@@ -2540,7 +2546,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2720,7 +2726,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
-    "setvoice", "fullpp",
+    "setvoice", "fullpp", "backup",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -3120,6 +3126,12 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!["on", "off"].includes(stateArg)) return reply(`Usage: ${dp()}${cmd} on | off | set <mp3 link>`);
                     settings[cmd] = stateArg === "on"; saveSettings(settings);
                     await reply(`✅ *${cmd}* is now *${stateArg.toUpperCase()}*`);
+                    break;
+                }
+                case "backup": {
+                    const keep = Object.fromEntries(Object.entries(settings).filter(([k, v]) => k === "prefix" || k === "noprefix" || JSON.stringify(v) !== JSON.stringify(BASE_SETTINGS[k])));
+                    await reply("Render → Environment madhe BOT_SETTINGS navacha variable banva aani khalcha purna msg tyachi value mhanun paste kara 👇");
+                    await reply(JSON.stringify(keep));
                     break;
                 }
                 case "setvoice": {
