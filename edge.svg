@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 72" width="1200" height="72" role="img" aria-label="Animated RAHUL AI lighting edge">
+  <defs>
+    <linearGradient id="border" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff2453"/>
+      <stop offset=".5" stop-color="#a65bff"/>
+      <stop offset="1" stop-color="#18d5ff"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ff2453" stop-opacity="0"/>
+      <stop offset=".2" stop-color="#ff2453"/>
+      <stop offset=".5" stop-color="#a65bff"/>
+      <stop offset=".8" stop-color="#18d5ff"/>
+      <stop offset="1" stop-color="#18d5ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-150%" width="140%" height="400%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="9" y="8" width="1182" height="56" rx="18" fill="#0b101a" fill-opacity=".94" stroke="url(#border)" stroke-opacity=".58"/>
+  <path d="M36 36H1164" stroke="#253044" stroke-width="2" stroke-linecap="round"/>
+  <path d="M36 36H1164" stroke="url(#beam)" stroke-width="2.5" stroke-linecap="round" filter="url(#glow)"/>
+  <path d="M36 36H1164" stroke="#dcecff" stroke-width="1" opacity=".38" stroke-dasharray="8 32">
+    <animate attributeName="stroke-dashoffset" values="0;-160" dur="4s" repeatCount="indefinite"/>
+  </path>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="700" letter-spacing="2">
+    <text x="58" y="26" fill="#ff8ba4">PAIR</text>
+    <text x="1090" y="26" fill="#72e6ff">DEPLOY</text>
+  </g>
+  <circle cx="38" cy="36" r="3.5" fill="#ff4268" filter="url(#glow)">
+    <animate attributeName="opacity" values="1;.35;1" dur="1.5s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="1162" cy="36" r="3.5" fill="#43d9ff" filter="url(#glow)">
+    <animate attributeName="opacity" values=".35;1;.35" dur="1.5s" repeatCount="indefinite"/>
+  </circle>
+  <g transform="translate(600 36)">
+    <path d="M0-15 12 0 0 15-12 0Z" fill="#101522" stroke="url(#border)" stroke-width="1.5" filter="url(#glow)"/>
+    <circle r="3.5" fill="#ffffff">
+      <animate attributeName="fill" values="#ff4268;#aa6aff;#43d9ff;#ff4268" dur="3s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg>
