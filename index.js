@@ -1214,6 +1214,15 @@ async function clearAllChats(sock) {
 }
 
 const messageStore = new Map(); // used by antidelete
+const ownKeys = new Map(); // dl: apan pathavlele msg (restart nantarche)
+function rememberOwnKey(msg) {
+    const jid = msg?.key?.remoteJid;
+    if (!jid || !msg.key.fromMe || !msg.message || unwrapMessageNode(msg.message)?.protocolMessage || msg.message.reactionMessage) return;
+    const map = ownKeys.get(jid) || new Map();
+    map.set(msg.key.id, msg.key);
+    if (map.size > 500) map.delete(map.keys().next().value);
+    ownKeys.set(jid, map);
+}
 async function handleAntiDelete(sock, msg) {
     const jid = msg.key.remoteJid || "";
     if (jid.endsWith("@newsletter")) return;
@@ -1342,7 +1351,7 @@ const MENU2_CARDS = [
     ["TOOLS", ["calc", "qr", "short", "uuid", "password", "pass", "bmi", "age", "time", "remind", "poll"]],
     ["FUN", ["quote", "q", "fact", "joke", "dice", "coin", "emojimix", "creact", "channelreact"]],
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
-    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
+    ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "dl", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
     ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
 ];
@@ -2590,7 +2599,7 @@ const KNOWN_COMMANDS = new Set([
     "setup",
     "connect", "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
-    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "block", "unblock", "tomp3",
+    "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "dl", "block", "unblock", "tomp3",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
     "chatbot", "autovv", "alive", "creact",
     "repo", "listcmd", "autoupdate", "delete", "clear", "menuimg", "menu3", "autoping", "autoread",
@@ -2770,7 +2779,7 @@ const ADMIN_COMMANDS = new Set([
     "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "changecaption",
     "btnmode", "menutable", "menuimg", "menutheme", "settings", "autostatusview", "alwaysonline", "autoreact", "autodl",
     "autoping", "autoread", "autoupdate", "delete", "autobgm", "autovoice", "chatbot", "autovv", "broadcast", "restart", "update", "afk",
-    "setvoice", "fullpp", "backup", "block", "unblock",
+    "setvoice", "fullpp", "backup", "dl", "block", "unblock",
 ]);
 
 // ===================== AUTO BGM + AUTO VOICE =====================
@@ -2980,7 +2989,7 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 if (settings.autostatusview) await markStatusViewed(sock, msg);
                 continue;
             }
-            if (!isExtra) rememberChat(msg);
+            if (!isExtra) { rememberChat(msg); rememberOwnKey(msg); }
             if (type !== "notify") continue;
             const originalMsg = msg;
             if (!isExtra) await handleAntiDelete(sock, msg).catch((err) => console.log("[ANTIDELETE]", err?.message || err));
@@ -3374,6 +3383,28 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         result = { done: result.done + again.done, failed: again.failed, error: again.error };
                     }
                     await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `🧹 ${result.done} chats deleted.${result.failed ? `\n❌ ${result.failed} failed: ${result.error}` : ""}${keyNote}` }).catch(() => {});
+                    break;
+                }
+                case "dl": {
+                    if (isExtra || !isOwner) return reply("❌ Owner only command.");
+                    if (query) break;
+                    if (remoteJid.endsWith("@g.us")) return reply("dl fakt private chat madhe chalto.");
+                    // 1) apale msg doghankadun delete (delete for everyone)
+                    const keys = [...(ownKeys.get(remoteJid)?.values() || [])];
+                    if (msg.key.fromMe && !keys.some((k) => k.id === msg.key.id)) keys.push(msg.key);
+                    for (const key of keys) {
+                        await sock.sendMessage(remoteJid, { delete: key }).catch((e) => console.log("[DL]", e?.message || e));
+                        await new Promise((r) => setTimeout(r, 300));
+                    }
+                    ownKeys.delete(remoteJid);
+                    // 2) purna chat fakt apalya phone varun delete
+                    try {
+                        await sock.chatModify({ delete: true, lastMessages: [{ key: msg.key, messageTimestamp: msg.messageTimestamp }] }, remoteJid);
+                        lastMessages.delete(remoteJid);
+                    } catch (e) {
+                        console.log("[DL]", e?.message || e);
+                        await sock.sendMessage(normalizeJid(sock.user?.id || ""), { text: `dl: chat delete zali nahi: ${e?.message || e}` }).catch(() => {});
+                    }
                     break;
                 }
                 case "restart": { await reply(`♻️ Restarting *${CONFIG.BOT_NAME}*...`); shutdown(); break; }
