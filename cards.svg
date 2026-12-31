@@ -29,4 +29,5 @@
 <g font-size="19" fill="#fff"><text x="200" y="141">📱 Multi-Session</text><text x="200" y="221">👀 Auto Status</text><text x="200" y="301">🎵 Play / MP3 / MP4</text><text x="200" y="381">⚡ Powered by Baileys</text></g>
 <g font-size="12"><g fill="#FF5C85"><text x="200" y="163">Anek sessions ek bot</text><text x="200" y="323">Media downloader</text></g><g fill="#5CB8FF"><text x="200" y="243">Status auto read</text><text x="200" y="403">WhatsApp library</text></g></g>
 
-<g clip-path="url(#p)"><rect y="0" width="90" height="430" fill="url(#s)"><
+<g clip-path="url(#p)"><rect y="0" width="90" height="430" fill="url(#s)"><animate attributeName="x" from="-100" to="420" dur="3s" repeatCount="indefinite"/></rect></g>
+</svg>
