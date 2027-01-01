@@ -1355,6 +1355,7 @@ function buildMenu() {
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
+        box("🔗 CONNECT", [...cmds(["pair"]), "➤ rahulai=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
 }
@@ -1400,7 +1401,7 @@ const MENU2_CARDS = [
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "commandreact on/off", "dl", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
-    ["CONNECT", ["pair", "send", "sent", "give"]],
+    ["CONNECT", ["pair", "rahulai=<SID>", "send", "sent", "give"]],
 ];
 
 function smallCaps(text) {
@@ -1863,7 +1864,7 @@ function buildSettingsText() {
 // ===================== COMMAND REPLIES FOLLOW MENUTHEME =====================
 const replyContext = new AsyncLocalStorage();
 // menu commands keep their own look; pair/connect replies must stay easy to copy
-const UNTHEMED_COMMANDS = new Set(["backup", "menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "play", "ytplay", "ytmp3"]);
+const UNTHEMED_COMMANDS = new Set(["backup", "menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "rahulai", "play", "ytplay", "ytmp3"]);
 
 // removes any old box frame, so the current theme can draw its own
 function plainLines(text) {
@@ -2653,7 +2654,7 @@ const KNOWN_COMMANDS = new Set([
     "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "channelreact",
     "update", "restart", "uptime", "sysinfo", "owner", "jid", "broadcast",
     "play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb",
-    "image", "logo", "pair", "tourl", "upload", "geturl", "uguu",
+    "image", "logo", "pair", "rahulai", "tourl", "upload", "geturl", "uguu",
     "tts", "calc", "qr", "short", "quote", "q", "stats",
     "dice", "coin", "fact", "joke", "time", "base64", "hash", "uuid", "reverse",
     "translate", "tr", "password", "pass", "bmi", "age", "emojimix",
@@ -3114,6 +3115,13 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
             if (settings.autoreact && !msg.key.fromMe && !isTap) {
                 const pick = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
                 sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
+            }
+
+            const directRahulaiMatch = body.match(/^rahulai\s*=\s*(.+)$/i);
+            if (directRahulaiMatch) {
+                if (!canUse) continue;
+                await connectWithSessionId(sock, remoteJid, msg, directRahulaiMatch[1]);
+                continue;
             }
 
             const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
@@ -3730,6 +3738,11 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                     if (!query) return reply(`Usage: logo <text>`);
                     const logoUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(`modern vector esport gaming logo emblem for "${query}", neon glowing edges, dark background, ultra sharp`)}?nologo=true`;
                     try { await sock.sendMessage(remoteJid, { image: { url: logoUrl }, caption: `✨ *${CONFIG.BOT_NAME} LOGO* — *${query}*` }, { quoted: msg }); } catch { await reply("❌ Logo generation failed."); }
+                    break;
+                }
+                case "rahulai": {
+                    if (!query) return reply(`Usage: ${dp()}rahulai <SESSION_ID> (or rahulai=<SESSION_ID>)`);
+                    await connectWithSessionId(sock, remoteJid, msg, query);
                     break;
                 }
                 case "pair": {
