@@ -394,7 +394,7 @@ function menuButtons(page = 1) {
             cmd("play", "🎶"), cmd("ytplay", "▶️"), cmd("song", "🎧"), cmd("music", "🎼"), cmd("video", "🎬"),
             cmd("yts2", "🔎"), cmd("ytmp3", "🎙️"), cmd("ytmp4", "🎞️"), cmd("fb", "📘"),
             cmd("mp3", "🎚️"), cmd("image", "🖼️"), cmd("logo", "✨"), cmd("tourl", "☁️"),
-            cmd("pair", "🔐"), cmd("connect", "🔗"), cmd("status", "📸"),
+            cmd("pair", "🔐"), cmd("status", "📸"),
             back,
         ],
     };
@@ -483,7 +483,7 @@ function menuSections() {
         { title: "SYSTEM & CONNECT", rows: [
             row("ping", "Speed"), row("ping2", "RAM / uptime"), row("ping3", "Neon diagnostics"),
             row("uptime", "Live uptime"), row("sysinfo", "System info"), row("owner", "Owner info"),
-            row("jid", "Chat JID"), row("broadcast", "Owner broadcast"), row("connect", "Multi-session"),
+            row("jid", "Chat JID"), row("broadcast", "Owner broadcast"),
         ] },
     ];
 }
@@ -1334,7 +1334,7 @@ async function sendBoxMenu(sock, jid, userName) {
         ["SETTINGS", ["setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "autoping", "autoread", "menutable", "menuimg"]],
         ["SYSTEM", ["ping", "ping2", "ping3", "uptime", "sysinfo", "owner", "jid", "broadcast", "stats", "time"]],
         ["MEDIA & TOOLS", ["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "update", "restart", "clear", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menu3"]],
-        ["CONNECT", ["pair", "connect", "rahulaiconnect="]],
+        ["CONNECT", ["pair"]],
         ["STATUS REPLY", ["send", "sent", "give"]],
     ];
     const caption = [header, ...groups.map(([title, list]) => box(title, list)), `Prefix: ${CONFIG.PREFIX} (${settings.noprefix ? "NoPrefix ON" : "Prefix ON"})`].join("\n\n");
@@ -1355,7 +1355,6 @@ function buildMenu() {
         ]),
         box("🏠 MAIN", cmds(["menu", "menu2", "allcmd", "alive", "repo", "listcmd", "autoping on/off", "autoread on/off", "autoupdate on/off", "menu3", "sticker", "toimg", "weather", "wiki", "define", "remind", "poll", "groupinfo", "afk", "menutable on/off", "menuimg default/multi", "clear", "update now", "setup", "settings", "setprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "mode", "btnmode", "ping", "ping2", "ping3", "uptime", "sysinfo", "stats", "time", "owner", "jid", "broadcast"])),
         box("🎵 MEDIA & TOOLS", cmds(["play", "ytplay", "song", "music", "video", "yts2", "ytmp3", "ytmp4", "ymp4", "fb", "mp3", "image", "logo", "tourl", "tts", "calc", "qr", "short", "quote", "dice", "coin", "fact", "joke", "base64", "hash", "uuid", "reverse", "translate", "password", "bmi", "age", "emojimix", "creact", "pair", "update", "restart"])),
-        box("🔗 CONNECT", [...cmds(["connect <SID>"]), "➤ rahulaiconnect=<SID>"]),
         box("📸 STATUS REPLY", ["➤ send  ➤ sent  ➤ give"]),
     ].join("\n\n");
 }
@@ -1401,7 +1400,7 @@ const MENU2_CARDS = [
     ["SETTINGS", ["setup", "settings", "mode", "btnmode", "setprefix", "noprefix", "setimg", "setaliveimg", "setping", "botname", "ownername", "setownernumber", "setowner", "menutable on/off", "menuimg default/multi"]],
     ["AUTO", ["autobgm on/off", "autovoice on/off", "setvoice", "fullpp", "backup", "commandreact on/off", "dl", "block", "unblock", "tomp3", "autostatusview", "alwaysonline", "autoreact", "autovv", "autoping on/off", "autoread on/off", "autoupdate on/off", "delete p/g/off"]],
     ["SYSTEM", ["ping", "ping2", "ping3", "sysinfo", "stats", "broadcast", "update", "update now", "clear", "groupinfo", "afk", "restart"]],
-    ["CONNECT", ["pair", "connect", "rahulaiconnect=<SID>", "send", "sent", "give"]],
+    ["CONNECT", ["pair", "send", "sent", "give"]],
 ];
 
 function smallCaps(text) {
@@ -1864,7 +1863,7 @@ function buildSettingsText() {
 // ===================== COMMAND REPLIES FOLLOW MENUTHEME =====================
 const replyContext = new AsyncLocalStorage();
 // menu commands keep their own look; pair/connect replies must stay easy to copy
-const UNTHEMED_COMMANDS = new Set(["backup", "menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "connect", "play", "ytplay", "ytmp3"]);
+const UNTHEMED_COMMANDS = new Set(["backup", "menu", "menu2", "menu3", "menulist", "menutable", "allcmd", "listcmd", "list2", "pair", "play", "ytplay", "ytmp3"]);
 
 // removes any old box frame, so the current theme can draw its own
 function plainLines(text) {
@@ -2645,7 +2644,7 @@ function startKeepAlive() {
 
 const KNOWN_COMMANDS = new Set([
     "setup",
-    "connect", "menu", "menu2", "btnmode", "status",
+    "menu", "menu2", "btnmode", "status",
     "mp3", "settings", "allcmd", "ping", "ping2", "ping3", "setping", "mode",
     "setprefix", "noprefix", "setimg", "setaliveimg", "botname", "ownername", "setownernumber", "setowner", "changecaption", "menutheme", "autobgm", "autovoice", "setvoice", "fullpp", "backup", "commandreact", "dl", "block", "unblock", "tomp3",
     "autostatusview", "alwaysonline", "autoreact", "autodl", "list2",
@@ -3117,13 +3116,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                 sock.sendMessage(remoteJid, { react: { text: pick, key: msg.key } }).catch(() => {});
             }
 
-            const directConnectMatch = body.match(/^rahulaiconnect\s*=\s*(.+)$/i);
-            if (directConnectMatch) {
-                if (!canUse) continue;
-                await connectWithSessionId(sock, remoteJid, msg, directConnectMatch[1]);
-                continue;
-            }
-
             const quotedStatus = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
             const isReplyToStatus = Boolean(quotedStatus) && (msg.message?.extendedTextMessage?.contextInfo?.remoteJid === "status@broadcast" || Boolean(quotedStatus.videoMessage || quotedStatus.imageMessage));
             if (canUse && isReplyToStatus && /^(send|sent|give)$/i.test(body.trim())) {
@@ -3272,11 +3264,6 @@ function attachMessageHandlers(sock, { isExtra = false } = {}) {
                         console.log("[FULLPP]", e?.message || e);
                         await reply("Failed to update profile picture: " + (e?.message || e));
                     }
-                    break;
-                }
-                case "connect": {
-                    if (!query) return reply(`Usage: ${dp()}connect <SESSION_ID> (or rahulaiconnect=<SESSION_ID>)`);
-                    await connectWithSessionId(sock, remoteJid, msg, query);
                     break;
                 }
                 case "alive": { await sendAlive(sock, remoteJid, msg); break; }
