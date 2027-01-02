@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://rahul-ai-pair.onrender.com/">
-    <img src="hero.svg" alt="RAHUL AI preview" width="854">
+    <img src="hero-en.svg" alt="RAHUL AI preview" width="854">
   </a>
 </p>
 
