@@ -1,12 +1,12 @@
 <p align="center">
   <a href="https://rahul-ai-pair.onrender.com/">
-    <img src="assets/hero.svg" alt="RAHUL AI preview" width="854">
+    <img src="hero.svg" alt="RAHUL AI preview" width="854">
   </a>
 </p>
 
 <p align="center">
   <a href="https://rahul-ai-pair.onrender.com/">
-    <img src="assets/logo.svg" alt="RAHUL AI" width="300">
+    <img src="logo.svg" alt="RAHUL AI" width="300">
   </a>
 </p>
 
